@@ -2090,7 +2090,7 @@ function speechModeRuleCore(){
     vlog: ` Write it in a VLOG PRESENTER register: first-person, casual, direct-address energy, as if a single on-screen presenter is talking straight to the viewer about their own experience — informal contractions, personal asides, real enthusiasm. For this register, looking into the lens is the deliberate default eye-line, not the exception NATURAL BLOCKING otherwise calls for.`,
     ads: ` Write it in an ADS / COMMERCIAL register: upbeat, confident, benefit-driven, punchy short sentences that sell the feeling or result, direct address to the viewer — energy that matches a polished brand spot, never dry or matter-of-fact.`,
     motivational: ` Write it in a MOTIVATIONAL / INSPIRATIONAL register: energetic, encouraging, speaking to the viewer's own potential and building toward an empowering realization or call to action — like a motivational speaker or inspirational short-form narrator, never flat or purely descriptive.`,
-    wokeup: ` Write it in an IMMERSIVE SECOND-PERSON register (WHAT IF YOU WOKE UP): narration speaks to the viewer as "you", in the present tense — you wake, you feel, you notice, you try, you fail, you learn — conversational, cinematic and concrete, with real sensory detail (temperature, sound, smell, light, texture) and facts that arrive as things YOU experience, never as a lecture. No textbook or Wikipedia phrasing, no "Today we're going to explore", "Throughout history" or "Let's take a look at", and keep rhetorical questions rare. In the first acts the voice is frightened and disoriented — short breaths, a body that reacts before the mind — and it steadies only slowly as you learn to cope.`,
+    wokeup: ` Write it in an IMMERSIVE SECOND-PERSON register (WHAT IF YOU WOKE UP): narration speaks to the viewer as "you", in the present tense — you wake, you feel, you notice, you try, you fail, you learn — conversational, cinematic and concrete, with real sensory detail (temperature, sound, smell, light, texture) and facts that arrive as things YOU experience, never as a lecture. No textbook or Wikipedia phrasing, no "Today we're going to explore", "Throughout history" or "Let's take a look at", and keep rhetorical questions rare. In the first acts the voice is frightened and disoriented — short breaths, a body that reacts before the mind — and it steadies only slowly as you learn to cope. Follow the NARRATION ENGINE rule: every line does a new job, opens differently from the lines before it, and leaves the listener needing the next one.`,
     howto: ` Write it in a CHRONICLE STORYTELLER register (HOW TO DO EVERYTHING): a third-person narrator telling true history like a gripping story — conversational and confident, with dry wit about human ego and ambition, vivid concrete comparisons that make scale physical (e.g. "like digging an ocean highway with a soup spoon"), real names, dates and numbers turned into pictures, clear cause and effect, short punchy sentences mixed with longer ones. Never a dry lecture or a list of facts.`,
     storytelling: ` Write it in an ENGAGING STORYTELLING register: a confident narrator pulling the listener through the story beat by beat, favoring vivid concrete imagery and forward momentum over plain description — closer to a gripping story read aloud than a report.`
   }[narrativeVoice] || '';
@@ -2210,13 +2210,152 @@ function strangerPerformanceLine(scene, forVideo){
   if(!need.fear && !need.react) return '';
   const who = characterDescriptor(youNameIn(scene), scene);
   const out = [];
-  if(need.fear) out.push(forVideo
-    ? `${cap(who)} is visibly frightened and disoriented the whole time: fast shallow breathing, tense shoulders, eyes darting — never calm, never smiling.`
-    : `Expression: ${who} looks frightened and disoriented — wide eyes, tense brow, parted lips, raised shoulders; not calm, not neutral, not smiling, not posing.`);
-  if(need.react) out.push(forVideo
-    ? `The local people already in the frame treat ${who} as a stranger: they notice, stare warily and keep their distance; nobody behaves as if this were normal.`
-    : `The local people in the frame have noticed this stranger: their eyes are on ${who}, with wary, puzzled or suspicious faces, each reacting differently and keeping some distance.`);
+  // Each act has its own fear and its own local reaction, so the clips don't all look the same.
+  const act = Math.max(1, Math.min(4, wokeUpSceneAct(scene) || 1));
+  const FEAR = {
+    1: ['looks shocked and disoriented — wide eyes, parted lips, body frozen or pulling back', 'is in shock: a sharp breath, a sudden flinch, eyes searching for anything familiar'],
+    2: ['looks frightened and unable to believe it — searching eyes, tense brow, shoulders drawn in', 'is frightened and in disbelief: uneven breathing, small hesitant movements, checking again and again'],
+    3: ['looks close to panic — tight jaw, hunted sideways glance, body half turned to escape', 'is close to panic: quick glances over the shoulder, hurried clumsy movement']
+  };
+  const REACT = {
+    1: ['are startled by this stranger — caught mid-movement, some drawing back', 'are startled: they stop what they are doing and draw back'],
+    2: ['stare at this stranger and lean together to whisper, each reacting differently', 'stare and whisper to each other, and a gap opens around the stranger'],
+    3: ['look at this stranger with open suspicion — hard faces, arms folded, someone standing in the way', 'turn suspicious: one steps into the way while the others watch'],
+    4: ['keep working but watch this stranger from the corner of the eye, guarded and unsure', 'go on with their work but keep a guarded eye on the stranger']
+  };
+  if(need.fear) out.push(forVideo ? `${cap(who)} ${FEAR[act][1]} — never calm, never smiling.` : `Expression: ${who} ${FEAR[act][0]}; not calm, not smiling, not posing.`);
+  if(need.react) out.push(`The local people already in the frame ${REACT[act][forVideo ? 1 : 0]}.`);
   return out.join(' ');
+}
+// --- Suspense and narration that doesn't loop -------------------------------
+function dangerLine(){ const d = job && job.treatment && job.treatment.dangerLine; return d && typeof d === 'object' && !Array.isArray(d) ? d : null; }
+function dangerLineWarnings(rows){
+  const N = rows.length;
+  if(N < 12) return [];
+  const d = dangerLine();
+  if(!d || !String(d.threat || '').trim()) return [`World balance — no suspense: the plan has no "dangerLine". Add one personal threat that gets worse, a mystery, 5-8 danger steps and 3-4 twists, inside the existing experiences.`];
+  const warn = [];
+  const valid = n => Number.isFinite(+n) && +n >= 1 && +n <= rows[N - 1].row;
+  const uniq = (list, tag) => [...new Set((Array.isArray(list) ? list : []).map(x => x && +x.row).filter(valid).concat(rows.filter(r => tag.test(String(r.purpose || ''))).map(r => r.row)))].sort((a, b) => a - b);
+  const steps = uniq(d.steps, /\bdanger step\b/i), twists = uniq(d.twists, /\btwist\b/i);
+  const needT = N >= 30 ? 3 : 2;
+  if(twists.length < needT) warn.push(`World balance — no suspense: only ${twists.length} twist(s) planned (aim for at least ${needT}, at about 25%, 50% and 75%). Each flips something the viewer believed and was prepared by an earlier clue.`);
+  const marks = [...new Set([0].concat(steps, twists))].sort((a, b) => a - b);
+  const end = Math.round(N * 0.88), maxGap = 8, gaps = [];
+  marks.concat(end).forEach((m, i, all) => { if(i && m - all[i - 1] > maxGap) gaps.push(`rows ${all[i - 1] + 1}-${m - 1}`); });
+  if(gaps.length) warn.push(`World balance — no suspense: ${gaps.length} stretch(es) where the danger does not move (${gaps.join(', ')}). Let the threat come closer or change shape there, in a new way.`);
+  return warn;
+}
+function dangerBatchNote(rows){
+  const d = dangerLine();
+  if(!isWokeUpJob() || !d || !rows || !rows.length) return '';
+  const has = n => rows.some(r => r.row === +n);
+  const last = rows[rows.length - 1].row;
+  const arr = x => (Array.isArray(x) ? x : []).filter(y => y && +y.row > 0);
+  const out = [`Threat: ${d.threat || '—'} · deadline: ${d.deadline || '—'} · worst case: ${d.worst || '—'}`, `Mystery the viewer wants solved: ${d.mystery || '—'}`];
+  if(+d.answerRow > 0 && last < +d.answerRow) out.push(`Do NOT reveal before row ${d.answerRow}: ${d.answer || ''}`);
+  if(has(d.answerRow)) out.push(`Row ${d.answerRow} gives the answer: ${d.answer || ''}`);
+  arr(d.steps).filter(x => has(x.row)).forEach(x => out.push(`Row ${x.row} DANGER STEP: ${x.event || ''}${x.worse ? ` — cost: ${x.worse}` : ''}`));
+  arr(d.twists).filter(x => has(x.row)).forEach(x => out.push(`Row ${x.row} TWIST: until now believed "${x.believed || ''}" — truth: ${x.truth || ''}${x.then ? ` — so: ${x.then}` : ''}. Make it land in one clear moment.`));
+  arr(d.twists).filter(x => +x.row > last).slice(0, 1).forEach(x => out.push(`A later twist (row ${x.row}) needs the viewer to keep believing: "${x.believed || ''}". Never hint that it is false.`));
+  return `\nDANGER LINE — keep it alive in this batch:\n${out.map(x => '- ' + x).join('\n')}\n`;
+}
+function narrationScenes(){ return ((job && job.scenes) || []).filter(s => String(s.narrationLine || '').trim() && !/outro/i.test(s.beat || '')); }
+function lineWords(t){ return String(t || '').toLowerCase().replace(/[’]/g, "'").replace(/[^\p{L}\p{N}'\s]/gu, ' ').split(/\s+/).filter(Boolean); }
+// The last lines in full plus the openings already used — the scene log cuts lines short.
+function narrationMemoryNote(){
+  if(!isWokeUpJob()) return '';
+  const last = narrationScenes().slice(-12);
+  if(!last.length) return '';
+  const open = [...new Set(last.map(s => lineWords(s.narrationLine).slice(0, 2).join(' ')))];
+  return `\n\nTHE NARRATION SO FAR (last ${last.length} lines in full — continue this voice, never repeat its ideas, images, feelings or sentence shapes):\n${last.map(s => `${s.sceneNumber}. ${s.narrationLine}`).join('\n')}\nOpenings already used — do not start a line with: ${open.map(o => `"${o}"`).join(', ')}`;
+}
+// Lines that make the voice-over go round in circles. Free check, no AI.
+function loopingNarration(){
+  if(!isWokeUpJob()) return [];
+  const list = narrationScenes().map(s => ({ clip: s.sceneNumber, w: lineWords(s.narrationLine), t: s.narrationLine }));
+  const SENSE = /^(see|feel|notice|look|watch|hear|smell|realize|realise|sense)$/;
+  const out = [], grams = {};
+  let youRun = 0;
+  list.forEach((x, i) => {
+    const why = [], prev = list.slice(Math.max(0, i - 3), i), start = x.w.slice(0, 2).join(' ');
+    if(x.w.length > 2 && prev.some(p => p.w.slice(0, 2).join(' ') === start)) why.push(`starts like a line just before it ("${start}…")`);
+    youRun = x.w[0] === 'you' ? youRun + 1 : 0;
+    if(youRun >= 3){ why.push('third line in a row that starts with "You"'); youRun = 0; }
+    if(x.w[0] === 'you' && SENSE.test(x.w[1] || '') && prev.some(p => p.w[0] === 'you' && SENSE.test(p.w[1] || ''))) why.push('only says what you see or feel, again');
+    const twin = list.slice(0, i).find(p => similarity(p.t, x.t) >= 0.42);
+    if(twin) why.push(`says nearly the same as clip ${twin.clip}`);
+    const mine = new Set();
+    for(let k = 0; k + 4 <= x.w.length; k++) mine.add(x.w.slice(k, k + 4).join(' '));
+    const worn = [...mine].find(g => (grams[g] || 0) >= 2);
+    if(worn) why.push(`the phrase "${worn}" is used again and again`);
+    mine.forEach(g => { grams[g] = (grams[g] || 0) + 1; });
+    if(why.length) out.push({ clip: x.clip, why: why.join('; ') });
+  });
+  return out;
+}
+// Rewrites voice-over lines only — pictures, dialogue and story events stay as they are.
+async function rewriteNarration(clips, opts){
+  const o = opts || {};
+  const want = new Set((clips || []).map(Number));
+  const targets = narrationScenes().filter(s => want.has(+s.sceneNumber));
+  if(!targets.length) return { error: 'no narration lines to rewrite' };
+  if(!o.auto && !(await snapshotOrAsk('Rewrite narration', `Before rewriting the narration of ${targets.length} clip(s)`, { clips: targets.map(s => +s.sceneNumber) }))) return { error: 'stopped — no version could be saved' };
+  const why = {}; loopingNarration().forEach(x => { why[x.clip] = x.why; });
+  const outline = getOutline() || [], t = job.treatment || {}, lang = job.language || 'English', english = /^english/i.test(lang);
+  const m = getRetentionMap() || {}, d = dangerLine();
+  const system = `You are a film narrator's writer. You rewrite the voice-over of a second-person story video ("What if you woke up…") so it is gripping and never repeats itself. Reply with ONLY JSON: {"lines": [{"sceneNumber": number, "narrationLine": string}]} — one entry for every clip in "rewrite", in ${lang}.
+Keep each clip's story event, facts and place in the story; the picture is already made and must still fit. Do not invent events, people or facts, and never reveal anything earlier than the story does.
+- The lines play one after another as ONE continuous voice thinking under pressure. Each line does a different job from the one before: a threat comes closer, a detail that is wrong, a belief that may be false, a choice and its cost, a memory of home, a true fact that suddenly matters, a short relief.
+- Say what the picture cannot show: what you think it means, what you fear, what you decide. Never describe the picture.
+- Never start with the same first two words as any of the three lines before it. At most one line in three starts with "You". Avoid "You see / feel / notice / hear / realize". Still use "you" or "your" somewhere in most lines. Second person, present tense.
+- Mix one very short sentence with a longer one. The strongest word comes last. About one line in four ends on an unresolved fact. No teaser phrases, no lesson or advice, few questions.
+- Do not name the same feeling, body sign or image twice within ten lines.
+- Length: 8-10 seconds spoken — about 20-25 English words (or 35-45 syllables in a language with short words).${job.simpleEnglish ? '\n- SIMPLE words an English learner (A2-B1) knows; sentences of at most 14 words; no idioms, no poetic words.' : ''}`;
+  let done = 0, failed = '';
+  for(let i = 0; i < targets.length; i += 15){
+    const part = targets.slice(i, i + 15);
+    if(o.signal && o.signal.aborted) break;
+    if(o.onStatus) o.onStatus(Math.min(i + 15, targets.length), targets.length);
+    const all = job.scenes || [], first = all.indexOf(part[0]), lastI = all.indexOf(part[part.length - 1]), inPart = new Set(part);
+    const spoken = s => `${s.sceneNumber}. ${s.narrationLine || (s.dialogue ? `[${s.speaker || 'someone'} says] ${s.dialogue}` : '')}`;
+    const reveal = +m.revealRow || (d && +d.answerRow) || 0;
+    const upTo = Math.max(...part.map(s => +s.outlineRow || 0));
+    const secret = reveal && upTo < reveal ? (m.secret || (d && d.answer) || '') : '';
+    const user = `Story: ${t.logline || job.topic || ''}${t.narratorVoice ? `\nNarrator voice: ${t.narratorVoice}` : ''}${d ? `\nDanger that grows: ${d.threat || ''} (worst case: ${d.worst || ''}). Mystery: ${d.mystery || ''}` : ''}${secret ? `\nSECRET, never hint at it here: ${secret}` : ''}
+What happens in the story:\n${outline.map(r => `${r.row}. ${r.summary}`).join('\n') || '(no plan)'}
+Lines just before:\n${all.slice(Math.max(0, first - 8), first).map(spoken).join('\n') || '(start of the video — the first line must grab at once)'}
+Lines just after:\n${all.slice(lastI + 1, lastI + 4).map(spoken).join('\n') || '(end)'}
+Clips between these that stay unchanged:\n${all.slice(first, lastI + 1).filter(s => !inPart.has(s)).map(spoken).join('\n') || '(none)'}
+rewrite:\n${JSON.stringify(part.map(s => { const r = outline.find(x => +x.row === +s.outlineRow) || {}; return { sceneNumber: s.sceneNumber, plan: r.summary || s.summary || '', emotion: r.emotion || '', picture: String(s.videoAudioPrompt || '').slice(0, 260), currentLine: s.narrationLine, ...(why[s.sceneNumber] ? { problem: why[s.sceneNumber] } : {}) }; }), null, 1)}`;
+    let res;
+    try{ res = await callTask('script', system, user, { step: 'Narration rewrite', signal: o.signal || null }); }
+    catch(e){ if(e && e.name === 'AbortError') throw e; failed = e.message; break; }
+    ((res && Array.isArray(res.lines)) ? res.lines : []).forEach(l => {
+      const sc = part.find(s => l && +s.sceneNumber === +l.sceneNumber);
+      const n = sc && typeof l.narrationLine === 'string' ? cleanSpokenLine(l.narrationLine.trim()) : '';
+      if(!n || n === sc.narrationLine || WOKEUP_MORAL_RE.test(n)) return;
+      const words = lineWords(n).length; // a line that can't fill (or fit) 8-10 seconds is not used
+      if(english ? (words < 13 || words > 34) : n.length < String(sc.narrationLine).length * 0.5) return;
+      sc.narrationLine = n; done++;
+    });
+    await saveJobToStorage(true);
+  }
+  return done ? { detail: `Rewrote ${done} of ${targets.length} narration lines${failed ? ` (stopped: ${failed})` : ''}. Make their voice again in CloneVoice.` } : { error: failed || 'the AI returned no usable lines' };
+}
+let narrationBusy = '';
+async function rewriteAllNarration(){
+  if(narrationBusy || qualityBusy || silentFillBusy) return;
+  if(busy.has('generate') || busy.has('continue')){ showToast('Wait for the running generation to finish'); return; }
+  const n = narrationScenes().length;
+  if(!n) return;
+  if(!confirm(`Rewrite the narration of all ${n} clips to be more gripping?\n\nPictures, dialogue and story stay the same. This uses about ${Math.ceil(n / 15)} AI request(s). Voices you already made will no longer match.`)) return;
+  narrationBusy = '⏳ Rewriting…'; renderResults();
+  try{
+    const r = await rewriteNarration(narrationScenes().map(s => s.sceneNumber), { onStatus: (a, b) => { narrationBusy = `⏳ Rewriting ${a}/${b}…`; renderResults(); } });
+    showToast(r.error ? 'Could not rewrite the narration: ' + r.error : r.detail);
+  }catch(e){ showToast('Could not rewrite the narration: ' + e.message); }
+  finally{ narrationBusy = ''; renderResults(); }
 }
 // --- Film language ------------------------------------------------------------
 // One short cinematography line per clip, from the act and the mode of its plan row.
@@ -2334,7 +2473,7 @@ function wokeUpExperienceLabel(id){
   const m = (job && job.treatment && Array.isArray(job.treatment.experienceMap)) ? job.treatment.experienceMap.find(e => e && e.id === id) : null;
   return m ? `${id} · ${m.name || ''}${m.aspect ? ` (${m.aspect})` : ''}` : id;
 }
-const WOKEUP_REPAIR_NOTE = `This is a "WHAT IF YOU WOKE UP" video: second-person "you" experiencing another world across ten acts (wake-up hook, immersion, first reality check, learning how the world works, escalating experiences, human connection, unexpected revelation, final experience, reflection, memorable ending). It tells the story of EXPERIENCING a world, not of completing one mission. When repairing: keep each row's "Act N —" label and the act order; when one thread, object, place or person dominates, shorten it to the rows it genuinely needs (keep its setup and a natural ending — often handled by locals or simply left behind) and use the freed rows for NEW experiences of this world, each exploring a different aspect (food, work, money, customs, social hierarchy, technology, family, entertainment, danger, night…) — never more rows of the same problem; never make "You" the hero who fixes the world or carries a quest; bridge experiences with natural transitions. Keep the protagonist exactly "You" (never a proper name) and write summaries in second person — if the protagonist has a proper name, add {"from": "<that name>", "to": "You"} to "renames". Every row must do something (discovery, change, curiosity, progression, meaningful detail, connection, transition) — turn observation-only rows into moments where the observation causes something. Every gain is earned after an attempt, cost or setback ("earned: …" in its purpose); never hand You access, jobs, invitations or important people. Keep "questions" (each {id, question, kind, raisedRow, answeredRow}) spread across the video and answered; the ending has callbacks ("callback: row N") to specific early moments and SHOWS how You changed — never a stated lesson. Discoveries come from living (mistakes, consequences, overhearing, following, joining in, being corrected), not from repeated ask → explain rows; minor experiences get 1-3 rows; each experience has a story "trigger" and some plans change ("detour: …") so it is a lived day, not an itinerary; texture moments (humour, awkwardness, routine, wordless reactions) are welcome, about one in five rows. No secondary storyline: one subject (give each experience a "subject") stays under ~18% of rows. Vary each row's "mode" (observe, ignored, walk-away, lucky, fail-move-on, funny, enjoy, tired, quiet, pass-through…) — the mistake → corrected → success/reward loop at most twice. Keep "throughline" (a natural underlying need, never a quest) and "needs" (every concern raised: resolved, progressed or deliberately left open with a note) consistent with the outline. Protect the STRANGER ARC: You are terrified on waking (shock → denial → panic → wary coping → first trust → belonging with an ache), fear stays visible through Acts 1-4 and returns later, and in every Act 1-4 row where people can see You the summary says how they react (staring, whispering, backing away, questioning, suspicion) — these rows are never filler and "repeated reactions" does not apply to them, as long as each reaction is different; never calm at the start, never treated as a normal neighbour, never trusted at once; keep the one row marked "outfit change". Keep the 3-5 rows marked "set piece" (one early, one in Act 8). Never state a moral; show change. Keep the episode budget (place types, activities, subjects spread; micro-actions folded into real moments, never their own rows) and keep the close short — "endingPlan" (Acts 8-10 about 15% of rows; Acts 9-10 about 2-4 rows; no more than 3 closing rows in one place). Return "endingPlan". Return "experienceMap" (each {id, name, aspect, subject, weight, trigger, act, rows, learn}), "questions", "throughline" and "needs", and give every row "experience" and "mode". Story-structure rules below that talk about evidence, arrests, clues and a hero's secret apply only where they fit this format.\n\n`;
+const WOKEUP_REPAIR_NOTE = `This is a "WHAT IF YOU WOKE UP" video: second-person "you" experiencing another world across ten acts (wake-up hook, immersion, first reality check, learning how the world works, escalating experiences, human connection, unexpected revelation, final experience, reflection, memorable ending). It tells the story of EXPERIENCING a world, not of completing one mission. When repairing: keep each row's "Act N —" label and the act order; when one thread, object, place or person dominates, shorten it to the rows it genuinely needs (keep its setup and a natural ending — often handled by locals or simply left behind) and use the freed rows for NEW experiences of this world, each exploring a different aspect (food, work, money, customs, social hierarchy, technology, family, entertainment, danger, night…) — never more rows of the same problem; never make "You" the hero who fixes the world or carries a quest; bridge experiences with natural transitions. Keep the protagonist exactly "You" (never a proper name) and write summaries in second person — if the protagonist has a proper name, add {"from": "<that name>", "to": "You"} to "renames". Every row must do something (discovery, change, curiosity, progression, meaningful detail, connection, transition) — turn observation-only rows into moments where the observation causes something. Every gain is earned after an attempt, cost or setback ("earned: …" in its purpose); never hand You access, jobs, invitations or important people. Keep "questions" (each {id, question, kind, raisedRow, answeredRow}) spread across the video and answered; the ending has callbacks ("callback: row N") to specific early moments and SHOWS how You changed — never a stated lesson. Discoveries come from living (mistakes, consequences, overhearing, following, joining in, being corrected), not from repeated ask → explain rows; minor experiences get 1-3 rows; each experience has a story "trigger" and some plans change ("detour: …") so it is a lived day, not an itinerary; texture moments (humour, awkwardness, routine, wordless reactions) are welcome, about one in five rows. No secondary storyline: one subject (give each experience a "subject") stays under ~18% of rows. Vary each row's "mode" (observe, ignored, walk-away, lucky, fail-move-on, funny, enjoy, tired, quiet, pass-through…) — the mistake → corrected → success/reward loop at most twice. Keep "throughline" (a natural underlying need, never a quest) and "needs" (every concern raised: resolved, progressed or deliberately left open with a note) consistent with the outline. Protect the STRANGER ARC: You are terrified on waking (shock → denial → panic → wary coping → first trust → belonging with an ache), fear stays visible through Acts 1-4 and returns later, and in every Act 1-4 row where people can see You the summary says how they react (staring, whispering, backing away, questioning, suspicion) — these rows are never filler and "repeated reactions" does not apply to them, as long as each reaction is different; never calm at the start, never treated as a normal neighbour, never trusted at once; keep the one row marked "outfit change". Keep the 3-5 rows marked "set piece" (one early, one in Act 8). SUSPENSE: keep and strengthen "dangerLine" (threat, deadline, worst, mystery, answer, answerRow, steps, twists) — one personal threat that gets worse through 5-8 different "danger step" rows (never over about 7 rows apart) and 3-4 "twist" rows prepared by earlier clues; it runs inside the changing experiences, so it is NOT a secondary storyline or a quest. Rows connect by BUT or THEREFORE, never "and then"; no kind of moment repeats unless it returns worse or reversed. Return "dangerLine" with row numbers matching the new outline. Never state a moral; show change. Keep the episode budget (place types, activities, subjects spread; micro-actions folded into real moments, never their own rows) and keep the close short — "endingPlan" (Acts 8-10 about 15% of rows; Acts 9-10 about 2-4 rows; no more than 3 closing rows in one place). Return "endingPlan". Return "experienceMap" (each {id, name, aspect, subject, weight, trigger, act, rows, learn}), "questions", "throughline" and "needs", and give every row "experience" and "mode". Story-structure rules below that talk about evidence, arrests, clues and a hero's secret apply only where they fit this format.\n\n`;
 // Narrative balance check for "What If You Woke Up" plans. Runs inside the
 // existing plan hygiene check, so the Plan Gate repairs these problems
 // automatically before any scene is written, and the quality report shows them.
@@ -2378,7 +2517,7 @@ function wokeUpBalanceWarnings(outline, roster, expMap){
   // 2) One object / problem / place word dominating the summaries.
   const names = (roster || []).map(c => String(c.name || '').toLowerCase()).filter(Boolean);
   const nameWords = new Set(names.flatMap(n => n.split(/\s+/)));
-  const worldWords = new Set(String((job && (job.currentTopic + ' ' + ((job.treatment && job.treatment.setting) || ''))) || '').toLowerCase().split(/[^a-z]+/).filter(Boolean));
+  const worldWords = new Set(String((job && (job.currentTopic + ' ' + ((job.treatment && job.treatment.setting) || '') + ' ' + ((job.treatment && job.treatment.dangerLine && job.treatment.dangerLine.threat) || ''))) || '').toLowerCase().split(/[^a-z]+/).filter(Boolean));
   const stem = w => w.replace(/(ies)$/, 'y').replace(/([^s])s$/, '$1');
   const freq = {};
   rows.forEach(r => {
@@ -2595,6 +2734,10 @@ function wokeUpBalanceWarnings(outline, roster, expMap){
     if(missing.length) warn.push(`World balance — missing act${missing.length > 1 ? 's' : ''} ${missing.join(', ')} of the What If You Woke Up structure. Add ${missing.length > 1 ? 'them' : 'it'} (wake-up hook, first reality check, unexpected revelation, final experience, memorable ending) without dropping the others.`);
   }
   // 22) You are frightened, and the locals react to a stranger.
+  // 23) A threat that gets worse, and twists.
+  const dg = dangerLineWarnings(rows);
+  warn.push(...dg);
+  if(!dg.length && N >= 12) ok.push('Suspense: the danger grows through the video and the twists are spread out.');
   const sa = strangerArcWarnings(rows);
   warn.push(...sa);
   if(acts.size && !sa.length) ok.push('Stranger arc: the wake-up is frightening and the locals react to you.');
@@ -2667,7 +2810,7 @@ PROTAGONIST — "YOU" — PERSPECTIVE LOCK (overrides ORIGINAL RETELLING (a), ST
 STRANGER ARC — HARD CONSTRAINT, the emotional spine of this format: a real person who wakes up in another world is terrified, and the people there see a stranger. Both must be visible on screen; this wins over any rule that asks for calm, or that treats reactions as filler.
   Add "strangerArc" to the treatment object — { "arrivalOutfit": your own plain present-day clothes in one phrase (fabric + colour, no logos, no phone, no bag, no sunglasses, no watch), "localOutfit": the plain local clothing you later wear, in one phrase, "changeRow": the row where you first wear it (Act 4 or 5 — borrowed, traded or earned; mark that row's purpose "outfit change"), "whyStrange": array of 2-4 things about you that look wrong to people HERE (clothes, hair, speech, clean hands, not knowing a basic custom), "locals": true, or false only when no people live in this world (e.g. the dinosaur age), "suspicion": what these people would realistically take you for (runaway, spy, thief, foreigner, sick person, spirit…), from worldNotes }.
   (1) YOUR FEAR HAS STAGES, and it never switches off by itself: SHOCK — you jolt awake, nothing makes sense, your body reacts before you think (racing breath, shaking hands, scrambling back); DENIAL — you look for proof that it is a dream or a trick, and the proof fails; PANIC — you want to run, hide, or get home, and you do something clumsy because of it; WARY COPING — you copy people, keep your head down, still flinch; FIRST TRUST — one person makes you feel slightly safer; BELONGING, WITH AN ACHE — you can manage here, and you still miss home. Acts 1-3 are shock, denial and panic; fear is still clearly there in Act 4 and returns at least twice later (a shout, nightfall, someone in authority). Never calm, amused or merely curious in the first minute. The worry is specific: how did I get here, does anyone know I'm gone, can I ever get back, what will they do to me?
-  (2) THE LOCALS REACT TO A STRANGER. In every Act 1-4 row where people can see you, at least one of them reacts, and the row says how. Nobody walks past a terrified, oddly dressed person as if they were a neighbour. The reactions change with time: startled → staring and whispering → suspicious or testing you → wary tolerance → a few warm up, some never do. Different people react differently: a child stares openly, a mother pulls the child closer, a trader guards the goods, an old person is curious, someone laughs, someone calls for authority. Base it on how people of THIS time and place treated strangers — never cartoon villains, never instantly friendly. "Ignored" means they notice you and deliberately turn away.
+  (2) THE LOCALS REACT TO A STRANGER. When people can see you in Acts 1-4, someone reacts, and the row says how. NEVER the same reaction twice: after two moments of staring it must turn into an action with a consequence. Nobody walks past a terrified, oddly dressed person as if they were a neighbour. The reactions change with time: startled → staring and whispering → suspicious or testing you → wary tolerance → a few warm up, some never do. Different people react differently: a child stares openly, a mother pulls the child closer, a trader guards the goods, an old person is curious, someone laughs, someone calls for authority. Base it on how people of THIS time and place treated strangers — never cartoon villains, never instantly friendly. "Ignored" means they notice you and deliberately turn away.
   (3) CAUSE AND EFFECT: their reaction makes your fear worse or better, and your fear changes what they do. At least one early row has real consequences (you are questioned, chased off, refused, or accused). Trust is earned in small steps; no meal, job or bed before it.
   (4) After "changeRow" the staring drops, but you still give yourself away by speech, manners or mistakes.
   PLAN IT: give every row an "emotion" that fits its stage, use the modes "afraid", "hiding", "stared-at", "suspected" and "accepted" where they fit, and write what YOU feel or do AND what THEY do into the summary ("You stumble backwards; two women stop talking and stare at your shirt").
@@ -2682,6 +2825,14 @@ FILM LANGUAGE — make it feel like a feature film, not an illustrated narration
   COMPOSE IN DEPTH: every imagePrompt names something in the foreground, the subject in the middle and life in the background, plus one real light source and what it touches. Use angle for power: low angle on people who frighten you, high angle when you are lost, eye level once you are trusted. Let something real move: smoke, dust, cloth, rain, birds, steam.
   ONE CLIP = ONE SHOT: no cuts, montage or split screen inside a clip; one clear action with a beginning and an end, then a small held moment. Link clips with the cut: match a shape, a movement, a look, or let the next sound arrive early ("transitionOut").
   SOUND TELLS THE STORY: name 2-3 layered real sounds, near and far, and use sudden quiet at the most frightening moments. The narration never describes what the picture already shows; it adds what you think, fear or remember. Vary its rhythm — a short sentence, then a longer one.
+NARRATION ENGINE — how every "narrationLine" is written (stronger than any general narration style above; SIMPLE ENGLISH still decides the words):
+  One voice thinking under pressure, heard from clip to clip as ONE continuous story — not a caption for each picture. Read the lines in a row: each must make the listener need the next one.
+  Each line does ONE job, and never the same job as the line before: a threat comes closer / a detail that is wrong / a belief that will turn out false / a choice and its cost / the result of the last choice / a memory of home that hurts / a true fact of this world that suddenly matters to your survival / a short breath of relief / a twist.
+  Say what the picture CANNOT show: what you think it means, what you fear, what you decide not to do. Never describe the picture.
+  OPENINGS: never start with the same first two words as any of the last three lines; at most one line in three starts with "You"; avoid "You see / feel / notice / look / hear / realize". Start with the object, the sound, the person, the time, a fact, or a very short sentence. Still use "you" or "your" somewhere in most lines.
+  RHYTHM: mix one very short sentence (2-5 words) with a longer one. Put the strongest word or fact LAST. About one line in four ends on something unresolved — a fact, not a rhetorical question.
+  Concrete beats dramatic. FLAT: "You feel scared as people stare at you. You do not know where you are." STRONG: "The baker counts his loaves. Then he counts them again, looking at you. In this city, a thief loses more than his job." FLAT: "You walk down the street and notice soldiers." STRONG: "Two soldiers stop at every door. They are describing someone. Grey shirt. Strange shoes. Yours." (Examples of the method only — never reuse them.)
+  Do not name the same feeling, body sign (heart, breath, hands) or image twice within ten lines.
 THE TEN ACTS — the fixed narrative DNA. Every video follows this progression in this order, whatever the world; the actual events, challenges and discoveries are chosen fresh for THIS world from worldNotes — never reuse events that belong to a different period. Spread them across the whole outline (approximate shares of the rows, adjust to the length; for a short video, merge neighbouring acts, but keep the order and never drop Acts 1, 3, 7, 8 or 10):
   ACT 1 — THE WAKE-UP HOOK (~8%): the very first scene is the moment you wake inside the experience — already tense and specific, never a calm stretch or an explanation. You wake in shock, in your own clothes, and by the end of this act someone or something has noticed you. Establish where and when you are, what feels wrong, the immediate danger, discomfort or uncertainty, and why your modern knowledge won't help. The viewer must think: where am I, can I survive this, what happens next? No intro, no background, no definitions.
   ACT 2 — THE IMMERSION (~8%): seen through frightened eyes while people stare — sensory, cinematic world-building — temperature, sounds, smells, light, weather, terrain or architecture, clothing, people, objects. Facts arrive only as things you experience.
@@ -2700,8 +2851,14 @@ FILLING THE LENGTH — this OVERRIDES the expansion guidance in PLANNING & EXPAN
 A LIVED DAY, NOT AN ITINERARY: the order of experiences comes from what HAPPENS to you, not from a list of topics. Each experience begins because of something in the story ("trigger"); some plans go wrong — you set out to do one thing and end up somewhere else, get distracted, stay longer than you meant to, or decide not to do something. Include at least two such detours or changed plans (mark them "detour: …" in the purpose). Experiences may interrupt or interleave with each other. Never move you from place to place just to introduce the next subject. Keep it coherent and believable — no random events without a reason.
 SMALL THINGS STAY SMALL: a minor discovery (a latrine, a coin, a custom) gets 1-3 rows — keep its single most interesting moment and move on; never spend several rows communicating essentially the same discovery. Most experiences are minor; only a few major ones (a long stretch of work, a danger, a relationship) earn 4+ rows.
 BEAT DIVERSITY: every row must show a different experience moment from every other row — something new seen, done, learned or felt. Weak (forbidden): approach the fountain / look at it / try it / return to it / watch it. Strong: wake beside a dry fountain → realise you don't know how people get water here → follow residents and discover how the street works → see a working fountain and how people use it → move on to another part of the city. Before finishing the outline, merge or replace any row that repeats an earlier row's action, object, place or interaction without new information. A place, object or person may come back only when the return adds something new (e.g. coming home at night after a full day).
-PLAUSIBLE PROTAGONIST: you experience, learn, help and take part the way a confused newcomer realistically could. You never become the hero who fixes this world's infrastructure, solves a problem its own experts haven't, or carries a mission a stranger would never be trusted with; locals don't depend on you. Never invent a multi-scene quest, a fake mission or an artificial climax just to create plot.
-MAKE IT GRIPPING — in this format ORIGINAL RETELLING (b) means curiosity and discovery: stakes are personal and moment to moment (a cold night ahead, a coin you don't have, a custom you are breaking), NOT one quest, ticking clock or mystery that runs through the whole video.
+PLAUSIBLE PROTAGONIST: you experience, learn, help and take part the way a confused newcomer realistically could. You never become the hero who fixes this world's infrastructure, solves a problem its own experts haven't, or carries a mission a stranger would never be trusted with; locals don't depend on you. You are never sent on a mission; the dangerLine is something that happens TO you, and you survive it with small, human choices.
+MAKE IT GRIPPING — THE DANGER LINE: exploring the world is what you DO; danger and an unanswered question are WHY the viewer cannot leave. One personal threat and one mystery run under the whole video and get worse, while the places and experiences keep changing.
+  Add "dangerLine" to the treatment object — { "threat": who or what could realistically hurt, catch or trap you HERE (someone who thinks you are a runaway, a patrol looking for a stranger, a sickness, a storm, a predator — plausible for this world, from worldNotes), "deadline": why time matters (gates close at dark, the tide, a search moving street by street), "worst": what happens to you if it catches up, "mystery": one concrete strange fact about your arrival or about how someone here behaves toward you, which the viewer wants explained, "answer": the believable explanation, "answerRow": the row that gives it (about 70-85% through), "steps": 5-8 of { "row": number, "event": how the threat comes closer or changes shape, "worse": what you lose or can no longer do }, "twists": 3-4 of { "row": number, "believed": what you and the viewer believe before, "truth": what is really true, "then": what it forces you to do } }.
+  STEPS: the first within the first 10% of rows, never more than about 7 rows without one, each more serious than the last and of a DIFFERENT kind (a look → a question → a name called out → a door locked → someone who helped you is in trouble). Write "danger step" in those rows' purpose. They happen INSIDE the changing experiences, so they do not count as a secondary storyline or a quest.
+  TWISTS: spread at about 25%, 50% and 75%. Each flips something the viewer was sure of (the helper wanted something; the safe place is the dangerous one; the man following you was trying to warn you) and was fairly prepared by a small clue at least 3 rows earlier. Write "twist" in the purpose. Act 7's revelation is one of them. If STORY DOCTOR applies, its secret, clues and reveal are this same mystery and answer.
+  BUT / THEREFORE: each row happens BECAUSE of the row before it, or goes AGAINST what you expected from it. If two neighbouring rows could swap places, one of them is wrong. After each row something is different: you know more, have less, are closer to danger, or have made a choice you cannot take back.
+  NO LOOPS: never the same kind of moment twice (stare → stare, walk → walk, try → fail → try). When a situation returns, it returns worse, reversed, or with a price.
+  WORRY NEEDS CARE: let the viewer see what you could lose — a person you begin to trust, one object from home, the way back. Relief is short, and something small in it is wrong.
 CONTINUITY BETWEEN EXPERIENCES: ACTION CONTINUITY ("pick up exactly where the previous scene ended") applies INSIDE an experience. Between experiences, bridge with a short, natural transition — following someone, a sound or smell that draws you, hunger, time passing, the light changing — so the video feels like one day/journey without chaining every scene to the same problem.
 STORY SPINE MAPPING (when STORY SPINE & ARC applies): protagonist = You; want = to make sense of this world and get through it; need = to understand and respect how these people live; flaw = your modern assumptions; outerConflict = the many realities of this world, met one at a time (not one villain or one broken thing); inciting incident = Act 3's first reality check; point of no return = the moment in Act 3/4 you accept you must learn this world's ways; midpoint = a turning discovery in Act 5; dark moment = the hardest situation of Act 5 or early Act 8; climax = Act 8's final experience; takeaway = the reflection of Acts 9-10. Each turning point should come from a DIFFERENT experience. The STORY DOCTOR "secret" is Act 7's revelation; its "plants" are earlier observations and assumptions that the revelation pays off — not plot devices you must fix.
 EVERY ROW EARNS ITS PLACE: each row must do at least one of these, named in its purpose ("Act 4 — does: discovery — new: …"): a new DISCOVERY; a CHANGE in your situation; CURIOSITY (raises or answers a question); personal PROGRESSION (you can now do or understand something you couldn't); a meaningful world DETAIL that matters later; human CONNECTION; a useful TRANSITION between experiences; or TEXTURE — a moment that simply makes the world feel alive: a routine, a smell, humour, an awkward or frustrating moment, a small exchange, a wordless reaction to something unexpected (about one row in five at most, never two in a row, and never as filler — it must still be specific and vivid). Observation is welcome, but a row that is ONLY you watching, seeing, noticing, looking or listening is sightseeing: make the observation cause something in the same row — a reaction, a decision, an attempt, a question, a mistake, a contrast with what you assumed — or merge it into a neighbouring row. Never two observation-only rows in a row, and at most about one row in six is mainly observation (sensory immersion in Act 2 included: let each sensory moment push you to act or realise something).
@@ -2712,14 +2869,14 @@ ENDING PAYOFF: the ending must prove you changed. Act 8 mirrors an early moment:
 OUTRO (this format overrides OUTRO RULE's "state the meaning outright"): outro scenes never state a lesson or moral — the meaning lives in the story's final scene. An outro narration line simply steps out of the day (e.g. where you might wake up next time) and then asks for the like/share/subscribe, separate from the story.
 NO SECONDARY STORYLINE: track concentration by SUBJECT, not only by place or experience — one subject (water, money, a craft, one family…) may recur only when each return adds something substantially new, and all rows about one subject together stay under about 18% of the story rows. Don't let a subject gain gravity just because it offers interesting facts or pictures.
 VARY THE RHYTHM — NO FORMULA: not every experience is mistake → correction → second try → success → reward. Give every outline row a "mode" — how the moment feels for you: "observe", "ignored", "walk-away", "curious", "uncomfortable", "lucky", "fail-move-on", "funny", "enjoy", "tired", "unexpected", "quiet", "pass-through", "mistake", "corrected", "help", "helped", "earn", "succeed", "danger", "connect", "afraid", "hiding", "stared-at", "suspected", "accepted". Use a wide mix; no single mode in more than about a fifth of rows; the full mistake → corrected → succeed/earn loop happens at most twice in the whole video; at least a third of experiences end with no lesson, no success and no reward — you are ignored, give up, get lucky, laugh, get tired, or just move on.
-THROUGHLINE — A NATURAL UNDERLYING NEED: add "throughline" to the treatment object — { "need": the simple, concrete need that grows out of waking up in THIS world (e.g. food and a safe place before dark, getting warm before night, finding your way back to where you woke), "why": why the premise creates it, "resolution": how it ends — resolved, half-resolved or honestly unresolved }. It is felt now and then (roughly once per act), gives the day quiet tension and continuity, and must NOT become a quest that drives every scene or crowds out the world. If the premise truly creates no such need, set "need" to "none" and say why — never force one.
+THROUGHLINE — A NATURAL UNDERLYING NEED: add "throughline" to the treatment object — { "need": the simple, concrete need that grows out of waking up in THIS world (e.g. food and a safe place before dark, getting warm before night, finding your way back to where you woke), "why": why the premise creates it, "resolution": how it ends — resolved, half-resolved or honestly unresolved }. It is felt now and then (roughly once per act), gives the day continuity, and is made urgent by the dangerLine; it must not crowd out the world. If the premise truly creates no such need, set "need" to "none" and say why — never force one.
 NEEDS AND LOOSE ENDS: add "needs" to the treatment object — every important need, worry or open thread the story raises for you (hunger, a safe place to sleep, someone who might come back, an injury, a debt…), each { "need": string, "raisedRow": number, "status": "resolved" | "progressed" | "left-open", "row": number (where it is resolved/progressed, or where it is last felt), "note": string (for "left-open": why leaving it open is right for this story) }. Never raise an important concern and then forget it; never force an unrealistic happy ending just to close every thread — an honest unfinished edge is fine when it is deliberate.
 NEVER STATE THE MORAL: no narration line anywhere — and above all in the last acts and the outro — may sum up what the day "means" as a general truth or advice ("a strange place becomes easier when you stop assuming…", "sometimes all you need is…", "the more you look, the more you see"). The storySpine "takeaway" is for planning only and is never spoken. Show change through behaviour, images, callbacks and natural consequences — like stepping clear of a cart that nearly hit you in the morning.
 EPISODE BUDGET — PLAN THE DISTRIBUTION BEFORE THE ROWS: the row count is fixed by the requested length, so solve the distribution first: the experiences' "rows" must add up to the story rows. If they don't, add another experience of a part of the world not yet covered — never stretch existing ones. Spread the whole episode across place types, activities, subjects and kinds of moment: one place type at most ~25% of rows, one activity at most ~18%, one subject at most ~18%. Returning to a place, person or subject is good when the experience has changed or something gets resolved — not as a fallback.
 EVERY ROW IS WORTH ITS SLOT: each row is one of the episode's limited scenes. A micro-action — reaching for a bucket, stepping aside, moving or carrying a basket, sitting down, watching someone bargain, watching the light fade — is never its own row; fold it into the row of the moment it belongs to. Two neighbouring rows in the same place with nearly the same action are one row. Before finishing, ask of every row: is it visually or experientially distinct, does it add something not already covered, does it move its sequence on — or is it a small variation that should be merged or replaced by a new experience?
 ENDING PLAN — A DELIBERATE, SHORT CLOSE: add "endingPlan" to the treatment object — { "rows": [first, last] (Acts 8-10, usually about 15% of the story rows, never more than ~18%), "callbacks": [the early rows it pays off], "resolves": [the needs it closes or deliberately leaves open], "finalImage": string }. Acts 9 and 10 together are short — about 2-4 rows even in a long video. The close never spends several rows sitting, watching the street, listening to familiar sounds, looking at fading light or reflecting on the same thing; and no more than 3 closing rows share one place.
 NARRATIVE BALANCE CHECK — before writing any scene, review the finished plan: Is the world explored broadly enough? Does any one storyline, object, place or person take too much space? Are there enough distinct experiences, all right for this world? Do discoveries come throughout? Are there quiet moments as well as challenges? Do events connect believably? Is the ending earned? If one thread dominates, rebalance the outline first.
-MICRO-HOOKS: create fresh curiosity roughly every 20-40 seconds (every 2-4 scenes) out of the SITUATION itself — a mistake and its consequence, something unfamiliar seen but not yet understood, a small discovery that explains something seen earlier, a contrast that changes how you see things, an ordinary event revealing an unexpected side of daily life. Never as a narrator teaser: no "you are about to discover…", "what happens next will change everything", "you won't believe…", "this is where things get interesting", "little do you know", "but the real surprise…". Never repeat a bridge, don't lean on "But…", no false suspense or manufactured mysteries; close every loop you open naturally. Alternate tension, discovery, action, calm, emotion and reflection; no lecture-like stretches, and not every moment is dramatic.
+MICRO-HOOKS: every 2-4 scenes leave the viewer with one concrete unanswered thing that comes from the SITUATION — a door that should be open, a word people stop saying when you come near, a footprint next to yours, a helper who will not meet your eyes. Answer most of them within 10 rows, and let the answer open a bigger question. Never use teaser phrases: no "you are about to discover…", "what happens next will change everything", "you won't believe…", "little do you know", "but the real surprise…". Suspense is what the viewer knows, fears and waits for — never empty words. Follow a high-tension moment with a short calm one that hides the next problem.
 VISUAL PURPOSE: every scene must have a clear visual reason to exist — establishing and environment shots, You in action, close-ups of objects, tools and food, human interactions, dramatic moments, quiet atmospheric scenes and visual transitions — all period-accurate. Keep the normal scene format: nothing here changes the JSON fields.
 STYLE: avoid textbook or Wikipedia writing, heavy exposition, repeated sentence patterns, generic AI phrases, constant exaggeration, too many rhetorical questions, summaries, repeated information, artificial cliffhangers, and invented historical quotes presented as fact.`;
 }
@@ -3291,7 +3448,7 @@ function planHygieneWarnings(outline, roster){
   return { warn, ok };
 }
 // High-impact problems cost more points.
-const PLAN_HIGH_RE = /World balance — (calm wake-up|fear disappears|treated as normal|one thread dominates|one thing dominates|narrow world|mission drift|perspective|too convenient|lecture|guided tour|stated lesson|secondary storyline|loose end|ending too long|micro-events|concentration)|Story arc — CRITICAL|Open-loop gaps|Stalling|Too long in one place|too late|too early|never clearly introduced|No row shows the incident|no hero introduction|no planned use|look alike|filler|no story purpose|only mood|hint the secret|No reveal row|didn't return a retention map/i;
+const PLAN_HIGH_RE = /World balance — (no suspense|calm wake-up|fear disappears|treated as normal|one thread dominates|one thing dominates|narrow world|mission drift|perspective|too convenient|lecture|guided tour|stated lesson|secondary storyline|loose end|ending too long|micro-events|concentration)|Story arc — CRITICAL|Open-loop gaps|Stalling|Too long in one place|too late|too early|never clearly introduced|No row shows the incident|no hero introduction|no planned use|look alike|filler|no story purpose|only mood|hint the secret|No reveal row|didn't return a retention map/i;
 function scorePlanWarnings(warns){
   let score = 100;
   (warns || []).forEach(w => { score -= PLAN_HIGH_RE.test(w) ? 9 : isArcNote(w) ? 2 : 4; });
@@ -3301,7 +3458,7 @@ function scorePlanWarnings(warns){
 function auditPlanCandidate(cand){
   const saved = { t: job.treatment, chars: job.styleBlock && job.styleBlock.characters };
   try{
-    job.treatment = Object.assign({}, job.treatment || {}, { outline: cand.outline, retentionMap: cand.retentionMap }, cand.experienceMap ? { experienceMap: cand.experienceMap } : {}, cand.questions ? { questions: cand.questions } : {}, cand.needs ? { needs: cand.needs } : {}, cand.throughline ? { throughline: cand.throughline } : {}, cand.endingPlan ? { endingPlan: cand.endingPlan } : {});
+    job.treatment = Object.assign({}, job.treatment || {}, { outline: cand.outline, retentionMap: cand.retentionMap }, cand.experienceMap ? { experienceMap: cand.experienceMap } : {}, cand.questions ? { questions: cand.questions } : {}, cand.needs ? { needs: cand.needs } : {}, cand.throughline ? { throughline: cand.throughline } : {}, cand.endingPlan ? { endingPlan: cand.endingPlan } : {}, cand.dangerLine ? { dangerLine: cand.dangerLine } : {});
     if(job.styleBlock) job.styleBlock.characters = cand.characters;
     let warns = [];
     if(job.retentionMode && cand.retentionMap){
@@ -3375,7 +3532,10 @@ CURRENT needs (return the updated list as "needs", row numbers matching the new 
 ${JSON.stringify(cand.needs || [])}
 
 CURRENT endingPlan (return as "endingPlan", row numbers matching the new outline):
-${JSON.stringify(cand.endingPlan || null)}` : ''}
+${JSON.stringify(cand.endingPlan || null)}
+
+CURRENT dangerLine (return as "dangerLine", row numbers matching the new outline; write one if it is null):
+${JSON.stringify(cand.dangerLine || null)}` : ''}
 
 CURRENT PLAN (${N} rows):
 ${cand.outline.map(fmt).join('\n')}`;
@@ -3392,6 +3552,7 @@ ${cand.outline.map(fmt).join('\n')}`;
     next.questions = Array.isArray(res.questions) && res.questions.length ? res.questions : (cand.questions || null);
     next.needs = Array.isArray(res.needs) && res.needs.length ? res.needs : (cand.needs || null);
     next.throughline = res.throughline && typeof res.throughline === 'object' ? res.throughline : (cand.throughline || null);
+    next.dangerLine = res.dangerLine && typeof res.dangerLine === 'object' && !Array.isArray(res.dangerLine) ? res.dangerLine : (cand.dangerLine || null);
     next.endingPlan = res.endingPlan && typeof res.endingPlan === 'object' ? res.endingPlan : (cand.endingPlan || null);
     if(!outline.some(r => r.mode)) outline.forEach((r, i) => { const o = cand.outline[i] || {}; if(o.mode) r.mode = o.mode; });
     // A repair that dropped the row ids keeps the old ones row by row.
@@ -3424,6 +3585,7 @@ async function runPlanGate(opts){
   if(isWokeUpJob() && job.treatment.needs) base.needs = clonePlan(job.treatment.needs);
   if(isWokeUpJob() && job.treatment.throughline) base.throughline = clonePlan(job.treatment.throughline);
   if(isWokeUpJob() && job.treatment.endingPlan) base.endingPlan = clonePlan(job.treatment.endingPlan);
+  if(isWokeUpJob() && job.treatment.dangerLine) base.dangerLine = clonePlan(job.treatment.dangerLine);
   const versions = [{ label: 'Original plan', cand: base, audit: auditPlanCandidate(base) }];
   let best = versions[0];
   // AI story editor: ONCE per plan (or when asked again), inside round 1.
@@ -4191,7 +4353,7 @@ async function continueScript(){
     const youNote = r => { const yo = youOutfitForRow(r.row); return yo ? ` · You wear: ${yo.text}${yo.phase === 'arrival' ? ' (visibly out of place here)' : ''}` : ''; };
     const t = job.treatment || {};
 
-    const userPrompt = `Source material (a premise being retold originally):\n${sourceTextForPrompt}\n\n${job.currentTopic ? (isWokeUpAngle(job.currentTopic) ? wokeUpAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (strangerArc() ? `\nStranger arc (follow it): ${JSON.stringify(strangerArc())}` : '') + (t.filmLook ? `\nFilm look (follow it): ${JSON.stringify(t.filmLook)}` : '') + (detectNarrativeVoice(document.getElementById('topic').value) !== 'wokeup' ? '\n' + wokeUpRule(true) : '') : isHowToAngle(job.currentTopic) ? howToAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (detectNarrativeVoice(document.getElementById('topic').value) !== 'howto' ? '\n' + howToRule(true) : '') : `Retelling angle (secondary — a stylistic twist only): ${job.currentTopic}`) : `No retelling angle given — follow the source material's own story directly.`}\nCharacter / render style: ${styleLabelFor(job.characterStyle, job.customStyle)}\nStory setting / cultural context: ${job.setting || t.setting || 'as established in the opening batch'}\nOutput language for dialogue/narration: ${lang}${nameChangesText}\n\nEstablished look — reuse exactly:\nStyle: ${job.styleBlock.description}\nWorld: ${t.environment || 'infer from earlier scenes'}\nColor grade: ${t.colorGrade || '—'}\nCharacters (do not invent new named characters):\n${job.styleBlock.characters.map(c => `- ${c.name} (${c.role}): ${c.description}${c.faceSignature ? ` FACE: ${c.faceSignature}` : ''}${c.visualTag ? ` VISUAL TAG: ${c.visualTag}` : ''}`).join('\n')}${Array.isArray(job.styleBlock.products) && job.styleBlock.products.length ? `\n\nProducts — reuse these exact descriptions:\n${job.styleBlock.products.map(p => `- ${p.name}: ${p.description}`).join('\n')}` : ''}\n\nSource beats:\n${(t.sourceBeats || []).map((b,i) => `${i+1}. ${b}`).join('\n') || '(none recorded)'}\n${outline ? `\nFULL OUTLINE (the whole video, for foreshadowing and payoff):\n${outline.map(fmtRow).join('\n')}\n\nTHIS BATCH'S ROWS — write exactly these ${rows.length} row(s) as exactly ${rows.length} scene(s), in order:\n${rows.map(r => fmtRow(r) + arcRowSuffix(r) + youNote(r)).join('\n')}\n${isFinalBatch ? (isHowToJob() ? 'This batch contains the final rows of the plan — land the breakthrough, the ironic aftermath and the present day, then end the story on the specific open question about its future (Part 7).' : isWokeUpJob() ? 'This batch contains the final rows of the plan — close the day through what you do, see and feel (callbacks, changed behaviour, a last image). No narration line may state a lesson, advice or general truth about what the day meant.' : 'This batch contains the final rows of the plan — land the Payoff with real weight and close the video.') : 'End this batch on a small hook that pulls into the next row.'}\n` : ''}${retentionBatchNote(rows)}${arcBatchNote(rows, outline)}\nALREADY WRITTEN — never repeat any of these moments, actions, or lines:\n${writtenScenesLog() || '(none)'}\n\nThe previous scene ended at ${formatTime(lastEndSeconds)}. Its imagePrompt (your first new imagePrompt must look clearly different):\n"${lastScene ? lastScene.imagePrompt : 'opening of the video'}"\n\nIts action (continue from it if the next row stays in the same place):\n"${lastScene ? lastScene.videoAudioPrompt : 'opening of the video'}"\n${job.totalSeconds ? `\nTotal video length target: ${job.totalSeconds}s.` : ''}`;
+    const userPrompt = `Source material (a premise being retold originally):\n${sourceTextForPrompt}\n\n${job.currentTopic ? (isWokeUpAngle(job.currentTopic) ? wokeUpAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (strangerArc() ? `\nStranger arc (follow it): ${JSON.stringify(strangerArc())}` : '') + (t.filmLook ? `\nFilm look (follow it): ${JSON.stringify(t.filmLook)}` : '') + (detectNarrativeVoice(document.getElementById('topic').value) !== 'wokeup' ? '\n' + wokeUpRule(true) : '') : isHowToAngle(job.currentTopic) ? howToAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (detectNarrativeVoice(document.getElementById('topic').value) !== 'howto' ? '\n' + howToRule(true) : '') : `Retelling angle (secondary — a stylistic twist only): ${job.currentTopic}`) : `No retelling angle given — follow the source material's own story directly.`}\nCharacter / render style: ${styleLabelFor(job.characterStyle, job.customStyle)}\nStory setting / cultural context: ${job.setting || t.setting || 'as established in the opening batch'}\nOutput language for dialogue/narration: ${lang}${nameChangesText}\n\nEstablished look — reuse exactly:\nStyle: ${job.styleBlock.description}\nWorld: ${t.environment || 'infer from earlier scenes'}\nColor grade: ${t.colorGrade || '—'}\nCharacters (do not invent new named characters):\n${job.styleBlock.characters.map(c => `- ${c.name} (${c.role}): ${c.description}${c.faceSignature ? ` FACE: ${c.faceSignature}` : ''}${c.visualTag ? ` VISUAL TAG: ${c.visualTag}` : ''}`).join('\n')}${Array.isArray(job.styleBlock.products) && job.styleBlock.products.length ? `\n\nProducts — reuse these exact descriptions:\n${job.styleBlock.products.map(p => `- ${p.name}: ${p.description}`).join('\n')}` : ''}\n\nSource beats:\n${(t.sourceBeats || []).map((b,i) => `${i+1}. ${b}`).join('\n') || '(none recorded)'}\n${outline ? `\nFULL OUTLINE (the whole video, for foreshadowing and payoff):\n${outline.map(fmtRow).join('\n')}\n\nTHIS BATCH'S ROWS — write exactly these ${rows.length} row(s) as exactly ${rows.length} scene(s), in order:\n${rows.map(r => fmtRow(r) + arcRowSuffix(r) + youNote(r)).join('\n')}\n${isFinalBatch ? (isHowToJob() ? 'This batch contains the final rows of the plan — land the breakthrough, the ironic aftermath and the present day, then end the story on the specific open question about its future (Part 7).' : isWokeUpJob() ? 'This batch contains the final rows of the plan — close the day through what you do, see and feel (callbacks, changed behaviour, a last image). No narration line may state a lesson, advice or general truth about what the day meant.' : 'This batch contains the final rows of the plan — land the Payoff with real weight and close the video.') : 'End this batch on a small hook that pulls into the next row.'}\n` : ''}${retentionBatchNote(rows)}${dangerBatchNote(rows)}${arcBatchNote(rows, outline)}\nALREADY WRITTEN — never repeat any of these moments, actions, or lines:\n${writtenScenesLog() || '(none)'}${narrationMemoryNote()}\n\nThe previous scene ended at ${formatTime(lastEndSeconds)}. Its imagePrompt (your first new imagePrompt must look clearly different):\n"${lastScene ? lastScene.imagePrompt : 'opening of the video'}"\n\nIts action (continue from it if the next row stays in the same place):\n"${lastScene ? lastScene.videoAudioPrompt : 'opening of the video'}"\n${job.totalSeconds ? `\nTotal video length target: ${job.totalSeconds}s.` : ''}`;
 
     let raw;
     try{
@@ -4260,6 +4422,15 @@ async function continueScript(){
         try{ const r = await fixPeriodClothing(c); if(r && !r.error) fixedC++; }catch(e){ console.warn('[Generator] Period clothing fix failed:', e); }
       }
       if(fixedC) showToast(`Fixed modern clothing in ${fixedC} clip${fixedC > 1 ? 's' : ''} — everyone now wears clothing of the scene's period`);
+    }
+    // What If You Woke Up: voice-over lines that repeat earlier ones are rewritten together in one request.
+    if(added && isWokeUpJob() && !ac.signal.aborted){
+      const newClips = new Set((job.scenes || []).slice(-added).map(s => +s.sceneNumber));
+      const loop = loopingNarration().filter(x => newClips.has(+x.clip));
+      if(loop.length){
+        try{ const r = await rewriteNarration(loop.map(x => x.clip), { auto: true, signal: ac.signal }); if(r && !r.error) showToast(`Rewrote ${loop.length} repetitive narration line${loop.length > 1 ? 's' : ''}`); }
+        catch(e){ if(e && e.name === 'AbortError') throw e; console.warn('[Generator] Narration rewrite failed:', e); }
+      }
     }
     // What If You Woke Up: a calm face or people ignoring the stranger in the early acts is rewritten (max 5 per batch).
     if(added && isWokeUpJob()){
@@ -5168,6 +5339,7 @@ const Q_RULES = [
   { re: /^Too long in one place/, cat: 'structure', level: 'warn', why: 'Too many rows in one location look static on screen.', fix: 'Cut waiting rows or intercut with another place.', action: 'planfix' },
   { re: /^Stalling/, cat: 'structure', level: 'warn', why: 'Back-to-back reaction rows feel like the story stopped.', fix: 'Keep at most 2 and replace the rest with a turn or new evidence.', action: 'planfix' },
   { re: /^Chronicle check —/, cat: 'structure', level: 'warn', why: 'A How To Do Everything video works when every era is its own chapter with the right time, place and people, and the story builds to the final breakthrough and an open question.', fix: 'Repair the plan so the chronicle structure is complete.', action: 'planfix' },
+  { re: /^World balance — no suspense/, cat: 'retention', level: 'warn', why: 'Without a danger that grows and beliefs that flip, the video is a tour — viewers have no reason to stay.', fix: 'Add danger steps and twists to the plan (the threat gets worse, something believed turns out false).', action: 'planfix' },
   { re: /^World balance — (?:calm wake-up|fear disappears)/, cat: 'emotion', level: 'warn', why: 'A viewer only believes the premise if you react the way they would — with fear.', fix: 'Show shock, denial and panic in the early rows before you start to cope.', action: 'planfix' },
   { re: /^World balance — treated as normal/, cat: 'emotion', level: 'warn', why: 'If nobody notices a frightened stranger, the world feels like a film set.', fix: 'Write how the locals react into the early rows: staring, whispering, suspicion, questions.', action: 'planfix' },
   { re: /^World balance —/, cat: 'structure', level: 'warn', why: 'A "What If You Woke Up" video is about experiencing a world — one problem, place or person taking over turns it into a repetitive quest.', fix: 'Shorten that thread and use the freed rows for other experiences of this world.', action: 'planfix' }
@@ -5294,6 +5466,11 @@ function qualityFindings(){
       const nf = flat.filter(x => x.fear).length, nr = flat.filter(x => x.react).length;
       add({ key: `flat:${qHash(cl.join(','))}`, category: 'emotion', level: 'warn', text: `Unreal reactions in clip${cl.length > 1 ? 's' : ''} ${cl.slice(0, 20).join(', ')}: ${[nf ? `${nf} without visible fear` : '', nr ? `${nr} where locals ignore the stranger` : ''].filter(Boolean).join(', ')}.`, rows: [], clips: cl, sources: ['Reaction check'], panel: null, why: 'Someone who wakes up in another world is terrified, and the people there notice a stranger. Calm faces and an uninterested crowd break the premise.', fix: 'Rewrite the image and video prompts of these clips (up to 10 at a time; one small AI request per clip).', action: { type: 'reactionFix', clips: cl.slice(0, 10) } });
     }
+    const loop = loopingNarration();
+    if(loop.length){
+      const cl = loop.map(x => x.clip);
+      add({ key: `loop:${qHash(cl.join(','))}`, category: 'narration', level: 'warn', text: `Looping narration in clip${cl.length > 1 ? 's' : ''} ${cl.slice(0, 20).join(', ')} — e.g. clip ${loop[0].clip} ${loop[0].why}.`, rows: [], clips: cl, sources: ['Narration check'], panel: null, why: 'When lines start the same way or repeat a thought, viewers feel the story is standing still and leave.', fix: 'Rewrite only these voice-over lines (pictures stay the same).', action: { type: 'narrationFix', clips: cl } });
+    }
     const mono = monotoneShotClips();
     if(mono.length){
       const cl = mono.map(x => x.clip);
@@ -5376,7 +5553,7 @@ let qualityBusy = null;
 const Q_ACTION_INFO = {
   planfix: { label: 'Fix in plan', cost: 'ai' }, plancheck: { label: 'Run plan check', cost: 'ai' }, openloops: { label: 'Fix open-loop gaps', cost: 'ai' },
   hintclip: { label: 'Rewrite clip line', cost: 'ai' }, openerclip: { label: 'Rewrite opening line', cost: 'ai' }, rewriteSafe: { label: 'Rewrite clip safely', cost: 'ai' },
-  simplify: { label: 'Simplify this clip', cost: 'ai' }, regen: { label: 'Generate again', cost: 'ai' }, writeMissing: { label: 'Write missing row', cost: 'ai' }, periodFix: { label: 'Fix clothing in this clip', cost: 'ai' }, fillLine: { label: 'Write line', cost: 'ai' }, shotFix: { label: 'Vary the shots', cost: 'ai' }, reactionFix: { label: 'Add fear & reactions', cost: 'ai' },
+  simplify: { label: 'Simplify this clip', cost: 'ai' }, regen: { label: 'Generate again', cost: 'ai' }, writeMissing: { label: 'Write missing row', cost: 'ai' }, periodFix: { label: 'Fix clothing in this clip', cost: 'ai' }, fillLine: { label: 'Write line', cost: 'ai' }, narrationFix: { label: 'Rewrite these lines', cost: 'ai' }, shotFix: { label: 'Vary the shots', cost: 'ai' }, reactionFix: { label: 'Add fear & reactions', cost: 'ai' },
   aiToggle: { label: 'Turn AI disclosure on', cost: 'free', recheck: true }, thumb: { label: 'Open thumbnail', cost: 'free', nav: true },
   char: { label: 'Open character card', cost: 'free', nav: true }, gotoClip: { label: 'Go to clip', cost: 'free', nav: true }
 };
@@ -5440,6 +5617,7 @@ async function qualityActionRun(f){
     case 'simplify': await simplifyHardLines(a.clip); return {};
     case 'regen': { const i = sceneIdx(a.clip); if(i < 0) return { error: 'clip not found' }; await regenerateScene(i); return {}; }
     case 'writeMissing': await continueScript(); return {};
+    case 'narrationFix': return rewriteNarration(a.clips || []);
     case 'shotFix': return fixMonotoneShots(a.clips || []);
     case 'reactionFix': return fixFlatReactions(a.clips || []);
     case 'periodFix': return fixPeriodClothing(a.clip);
@@ -5486,6 +5664,7 @@ async function fixOnePlanProblem(f){
   if(isWokeUpJob() && job.treatment.needs) base.needs = clonePlan(job.treatment.needs);
   if(isWokeUpJob() && job.treatment.throughline) base.throughline = clonePlan(job.treatment.throughline);
   if(isWokeUpJob() && job.treatment.endingPlan) base.endingPlan = clonePlan(job.treatment.endingPlan);
+  if(isWokeUpJob() && job.treatment.dangerLine) base.dangerLine = clonePlan(job.treatment.dangerLine);
   const beforeA = auditPlanCandidate(base);
   const problem = (f.action && f.action.fullText) || f.text;
   const cand = await repairPlanCandidate(base, [problem], locked, null, { single: true });
@@ -5645,6 +5824,7 @@ function renderQualityReport(openAttr){
     <details class="acc acc-quality" data-acc="quality" ${openAttr('quality', true)}>
       <summary><span>🩺 Story quality <span class="acc-sub">${escHtml(qualitySummaryText(t).replace(/^Quality: /, ''))}${t.note ? ` · ${t.note} note${t.note > 1 ? 's' : ''}` : ''}</span></span></summary>
       <div class="acc-body">
+        ${isWokeUpJob() && narrationScenes().length ? `<div class="hint" style="margin:8px 0;"><button class="btn btn-regen q-btn" onclick="rewriteAllNarration()" ${qualityBusy || silentFillBusy || narrationBusy ? 'disabled' : ''}>${narrationBusy || '🎙 Rewrite all narration'}</button> Makes the voice-over more gripping; pictures and dialogue stay the same.</div>` : ''}
         ${(() => { const n = isSilentJob() ? 0 : silentClips().length; return n ? `<div class="warn-box">${n} clip${n > 1 ? 's have' : ' has'} no spoken line. <button class="btn btn-regen q-btn" onclick="fillAllSilentClips()" ${qualityBusy || silentFillBusy ? 'disabled' : ''}>${silentFillBusy ? '⏳ Writing lines…' : `Write all ${n} missing line${n > 1 ? 's' : ''}`}<span class="q-cost ai">1 AI request</span></button></div>` : ''; })()}
         ${lastAny && lastAny.newProblems && lastAny.newProblems.length ? `<div class="warn-box">The last fix ("${escHtml(lastAny.action)}") caused ${lastAny.newProblems.length} new problem(s): ${lastAny.newProblems.map(escHtml).join(' · ')}</div>` : ''}
         ${rep.cats.map(c => `
@@ -5666,6 +5846,7 @@ function applyPlanWinner(win){
   if(win.needs) job.treatment.needs = win.needs;
   if(win.throughline) job.treatment.throughline = win.throughline;
   if(win.endingPlan) job.treatment.endingPlan = win.endingPlan;
+  if(win.dangerLine) job.treatment.dangerLine = win.dangerLine;
   if(win.retentionMap) job.treatment.retentionMap = win.retentionMap;
   if(win.spine) job.treatment.storySpine = win.spine;
   if(job.styleBlock) job.styleBlock.characters = win.characters;
@@ -5844,7 +6025,7 @@ Report ONLY real problems (0-6, most serious first) in "editorFindings": [{"issu
 Then fix the high and medium findings in the plan with the smallest possible changes; leave low ones as notes. If the plan is already strong, return it UNCHANGED with an empty editorFindings list — never rewrite a story just to change it.` + (isWokeUpJob() ? WOKEUP_EDITOR_NOTE : '');
 }
 const WOKEUP_EDITOR_NOTE = `
-WHAT IF YOU WOKE UP — ALSO CHECK, using judgement the automatic checks don't have: (1) a SECONDARY STORYLINE — one subject that keeps coming back across different experiences under different names (e.g. a fountain, then a drain, a channel, a basin: all one subject) without substantially new value each time → issue "coherence"; (2) a FORMULA — the same mistake → correction → second try → success → reward rhythm repeating, or every stop ending in a lesson → issue "predictability"; (3) a LOOSE END — a need or worry the story raises (somewhere safe to sleep, a debt, someone who might return) that is later forgotten → issue "coherence"; (4) a STATED MORAL — any planned line that sums up the day as a general truth or advice → issue "preachy"; (5) a LECTURE or GUIDED TOUR — people explaining, or moving place to place just to introduce the next topic → issue "exposition"; (6) an UNREAL ARRIVAL — You wake up calm or merely curious, the fear disappears after a row or two, or the locals treat a strangely dressed, frightened newcomer as a normal neighbour or trust You at once → issue "coherence", severity high. Fix high and medium ones with small changes: compress the extra returns, let some experiences end without a lesson or reward, resolve or deliberately leave open each need, and show change instead of saying it.`;
+WHAT IF YOU WOKE UP — ALSO CHECK, using judgement the automatic checks don't have: (1) a SECONDARY STORYLINE — one subject that keeps coming back across different experiences under different names (e.g. a fountain, then a drain, a channel, a basin: all one subject) without substantially new value each time → issue "coherence"; (2) a FORMULA — the same mistake → correction → second try → success → reward rhythm repeating, or every stop ending in a lesson → issue "predictability"; (3) a LOOSE END — a need or worry the story raises (somewhere safe to sleep, a debt, someone who might return) that is later forgotten → issue "coherence"; (4) a STATED MORAL — any planned line that sums up the day as a general truth or advice → issue "preachy"; (5) a LECTURE or GUIDED TOUR — people explaining, or moving place to place just to introduce the next topic → issue "exposition"; (6) an UNREAL ARRIVAL — You wake up calm or merely curious, the fear disappears after a row or two, or the locals treat a strangely dressed, frightened newcomer as a normal neighbour or trust You at once → issue "coherence", severity high; (7) NO SUSPENSE or LOOPING — rows that could swap places, the same kind of moment again (staring, walking, trying), a threat that does not get worse, twists that surprise nobody or were not prepared → issue "predictability", severity high. The planned dangerLine itself is not a secondary storyline. Fix high and medium ones with small changes: compress the extra returns, let some experiences end without a lesson or reward, resolve or deliberately leave open each need, and show change instead of saying it.`;
 function sanitizeEditorFindings(list, rowCount){
   return (Array.isArray(list) ? list : []).filter(f => f && typeof f === 'object').slice(0, 6).map(f => ({
     issue: STORY_EDITOR_ISSUES.includes(String(f.issue || '').toLowerCase()) ? String(f.issue).toLowerCase() : 'coherence',
