@@ -2852,7 +2852,7 @@ function filmLookLine(scene, forVideo){
   if(forVideo) return `Film feel: one continuous shot with no cuts, ${act <= 3 && !warm ? 'tense and restless, natural weight in every movement' : act >= 9 ? 'calm and unhurried' : 'natural weight and pace in every movement'}; small real motion in the background${big ? ', epic scale' : ''}; end on a brief held moment.`;
   // The drawn styles ban lens blur and volumetric light, so they get painted equivalents.
   const drawn = /^2(?:\.5)?D$/.test(String(job.characterStyle || ''));
-  const depth = drawn ? 'layered foreground, middle ground and background planes, bold painted light-and-shadow shapes' : 'layered foreground, middle ground and background, one motivated light source shaping the subject, gentle atmospheric haze';
+  const depth = drawn ? 'natural depth from near to far, bold painted light-and-shadow shapes' : 'layered foreground, middle ground and background, one motivated light source shaping the subject, gentle atmospheric haze';
   const mood = big ? 'epic scale that dwarfs the people, awe-inspiring view'
     : warm ? 'warm, intimate mood with soft contrast'
     : act <= 3 ? 'claustrophobic, off-balance composition, hard contrast and deep shadows that keep the face readable'
@@ -3501,7 +3501,6 @@ Output ONLY raw JSON, no markdown fences, no preamble. Schema:
         "faceSignature": string (a precise, compact FACIAL IDENTITY spec used to keep this face identical in every image — 35-60 words covering, in this order: face shape; skin tone; eye shape, size, color and eyelid type; eyebrow shape and thickness; nose shape; lip shape and fullness; jaw and chin; cheekbones; hairline and exact hairstyle/color framing the face; and 1-2 permanent distinguishing marks (a mole under the left eye, a small scar on the chin, a gap in the front teeth). Concrete physical terms only, no mood words, written in the chosen render medium's terms (e.g. "stylized 3D" proportions for 3D)),
         "description": string (a full character-design-bible entry, professional animation/VFX studio level of detail — must open by naming the render medium (e.g. "A stylized 3D-animated ..."), and must include: approximate age, build/body type, facial structure and distinguishing features consistent with faceSignature, exact hair color/length/style, eye color and shape, skin tone and texture quality, complete wardrobe described with fabric type and how it behaves/moves (period- and culture-accurate per STORY SETTING), color palette of the outfit, any signature accessory, and a note on posture/expression that conveys personality. Write it as a spec someone could hand to an animator to draw the same character every time, not a casual one-line description.),
         "visualTag": string (a SHORT on-screen identifier of 4-8 words that a video model can match to this character just by LOOKING at the image — no name, only what is visible: apparent age + gender word + the single most distinctive visible feature, e.g. "the young boy in the indigo robe", "the elderly bald monk in grey robes". Must be clearly different from every other character's visualTag),
-        "actionPoses": array of exactly 2 strings (two brief, natural action/expression poses for this character, used to generate a turnaround character-reference sheet — NOT tied to any specific scene. Each should be a single, simple physical beat suited to a static reference image, e.g. "smiling warmly while tucking a strand of hair behind her ear" or "walking forward with a relaxed, confident gait". Per CHARACTER SHEET POSES RULE below, choose poses that actually fit THIS character's personality and role as established by the source material — do not reuse the same two generic poses for every character.)
       }
     ],
     "products": [
@@ -3549,7 +3548,6 @@ NOTE: The 20-25 word target above is an English-speech approximation, based on E
 SOURCE-CONTENT RULE (decide this FIRST, before casting anyone): Read the source material and work out what it actually IS. If it is a story, fable, book excerpt, folktale, article, or any narrative being told — as opposed to a real person's own routine, tips, review, or vlog-style content — then the characters, environment, and every scene must depict THAT STORY'S OWN WORLD: its actual characters, its actual setting, its actual events, illustrated as if this were a film or animated adaptation of it. In that case, do NOT invent a generic "Narrator", "Storyteller", "Host", "Reader", or "Listener" as a character in styleBlock.characters, and do NOT frame the video as one invented person reading or explaining the story to another invented person — depict the story's events directly. The only exception is when the source material is itself explicitly about two people in conversation (an interview, a dialogue, a real exchange) — then that conversation IS the story to depict, not a wrapper around it. Every imagePrompt and videoAudioPrompt must show a concrete moment lifted from the source material's own plot, in the order the story unfolds — never a generic, unrelated, or purely illustrative visual that could belong to any topic. If the source material genuinely is a real person presenting their own tips, routine, or experience straight to camera (the kind of topic like a skincare routine or a product unboxing), then a single on-screen presenter character is correct and expected — this rule only blocks inventing a narrator/reader frame around content that is actually a story. (The ORIGINAL RETELLING rule and STORY SETTING rule appended below refine this: the story's world is depicted with new names, in the chosen setting, with dramatized detail.)\nTOPIC VS SOURCE PRIORITY RULE: The user-provided "topic" (if any) is only a retelling angle, restyling, or optional twist — it is NEVER a replacement for the source material's own plot. Every entry in treatment.sourceBeats must still come from the actual source content; topic may change surface framing (wording, title, audience angle, a stylistic twist) but must never invent new events, swap in something generic that merely relates to the topic, or cause scenes to drift away from what the source specifically describes. If topic and source ever seem to pull in different directions, the source wins — treat topic as a lens to view the source through, never as a new brief that overrides it. When no topic is given, follow the source directly with no reframing at all.\nNARRATION-IS-NOT-A-CHARACTER RULE: Voiceover narration is read by someone who never appears on screen. A "narrationLine" must never be assigned to "dialogue", must never be quoted or attributed to a speaker anywhere in "videoAudioPrompt" or "imagePrompt", and the character delivering it must never be listed in "charactersInScene" or added to styleBlock.characters — there is no visual "Narrator" character, ever. If a moment feels like it needs someone to say something in-story, decide plainly whether that is a character in the depicted world speaking on screen (use "dialogue") or an unseen voiceover (use "narrationLine") — never both framed as the same speaking body.\nSUBJECT RULE: Not every scene is about a person, and a person should never be added to a scene just to have someone in frame. Before writing each scene, decide plainly what that scene's real visual subject is. Many topics and story beats are genuinely about a non-human subject — a statistic or trend (a chart/graph), a product or object being shown off, a vehicle, a piece of food, a document or screen, a landscape or detail of the environment itself. When that's the case, make "charactersInScene" an empty array for that scene and write "imagePrompt"/"videoAudioPrompt" centered entirely on that subject — its exact form, material, color, texture, motion, and any on-it text or data — never invent a person to hold it, point at it, or stand next to it. Only put a character in a scene when that scene's actual beat genuinely is about a person's presence, action, reaction, or speech. A sequence can freely mix character scenes and no-character/object scenes — do not force every single scene in the sequence into the same mold just because earlier scenes had a person in them.\nCHARACTER COUNT RULE: Analyze the source material and topic to determine how many distinct characters actually appear across the whole sequence — do not default to exactly one, and do not default to a character appearing in every scene (see SUBJECT RULE above). If the story is about a single person alone, write one character. If it involves an interaction (a vendor and a customer, a parent and a child, two friends), write a full bible entry for each one who appears, even side characters — anyone who's visible and described doing something needs a consistent character entry so they don't visually change scene to scene.
 WARDROBE RULE: A character's styleBlock.characters[].description (including wardrobe) is the DEFAULT look and should be reused as-is scene to scene — it is not, however, an unbreakable costume lock. If a specific entry in treatment.sourceBeats clearly depicts a change — the character changes clothes, gets soaked or muddied, is shown much later per LONG-TIMESPAN/REPEATED-PATTERN STORIES with visibly worn or different clothing, or the source explicitly describes a different outfit for a specific moment — describe that specific, story-driven modification in that scene's imagePrompt/videoAudioPrompt while keeping the character otherwise clearly recognizable (same face, hair, body type, identity). Never change wardrobe arbitrarily or just for visual variety's own sake — only when the sourceBeat itself calls for it; the default is to keep it locked exactly as written.
 CHARACTER FACE VISIBILITY RULE: These images feed a consistent-character/reference-image animation workflow (VideoExpress, Artistly) that locks onto the character's FACE in the image to keep them looking the same from shot to shot — a scene whose face isn't clearly visible gives that workflow nothing to lock onto, which is what breaks consistency downstream. So for every scene where a named character from styleBlock.characters is listed in "charactersInScene", "imagePrompt" must show that character's face clearly and recognizably: not turned fully away from camera, not silhouetted against a bright background, not obscured by hair, hands, an object, another character, or deep shadow, and not so small/distant in the frame that facial features aren't readable. Camera angle and shot size can and should still vary per COVERAGE and VISUAL VARIETY — close-up, medium, 3/4 profile, even a partial profile — as long as enough of the face stays legible to read as the same person; only a genuine back-of-head shot, a full silhouette, or an extreme wide shot where the character is a tiny distant figure actually breaks this rule. Treat "the face must be visible" as a hard constraint to check before finalizing each such scene's imagePrompt, the same way ACTION CONTINUITY and VISUAL VARIETY are checked — a scene can still fail this rule even if it otherwise satisfies every other visual-variety and coverage requirement. Every such imagePrompt must also restate that character's "faceSignature" word for word, so the face is described identically in every single scene. This does not apply to unnamed background/crowd people (see CROWD & SCENE POPULATION RULE below, where faces are incidental) or to scenes where "charactersInScene" is deliberately empty per the SUBJECT RULE.
-CHARACTER SHEET POSES RULE: For every entry in styleBlock.characters, also write "actionPoses" (see schema) — two brief action/expression poses used later to generate that character's turnaround reference sheet, completely separate from anything depicted in the scenes themselves. Choose poses that genuinely suit THIS character's personality, age, and role as established by the source material and their own character-bible description — a shy or reserved character might get a small, closed-off gesture; a confident or energetic one might get a bold stride or an open, expressive gesture. Never default to the same two generic poses (e.g. "smiling" and "walking") for every character in the cast — vary them to actually reflect who each character is.
 CHARACTER IDENTITY FIELDS RULE: For every entry in styleBlock.characters, "age", "gender", "nationality", and "faceSignature" (see schema) must agree exactly with whatever the "description" field itself already implies or states — these are not new creative decisions made in isolation, they are the same identity pulled out into their own structured fields so downstream tools can use them directly. If "description" says "a weathered old fisherman," "age" should reflect that (e.g. "around 60-65"), not contradict it with something like "30." Work out age/gender/nationality from the source material's own text and the chosen story setting first, then make sure "description" and these fields all tell the same consistent story about who this character is.
 THUMBNAIL RULE: The "thumbnail" object (see schema) is a single deliberately-composed still image, not a copy of any individual scene's imagePrompt — build it fresh, choosing whichever single moment, expression, or image from across the ENTIRE story (per treatment.sourceBeats) would make someone stop scrolling, the same way a real YouTube creator picks their most compelling frame only after the whole video is planned; do not just reuse the Hook scene's imagePrompt verbatim. It must still be truthful to the story per CONCRETE DETAIL FIDELITY below — an exaggerated, tightly-framed rendering of something that genuinely happens in the story is correct, inventing a moment that never occurs is not. Reuse the exact character/product description (and faceSignature) from styleBlock so the thumbnail renders as the same character/product as the rest of the video, never a different-looking one-off made just for the thumbnail.
 PRODUCT CONSISTENCY RULE: If this is a commercial/product-focused piece for a specific branded product, write one full packaging-design-bible entry per distinct product/package into styleBlock.products (see schema) — exact brand colors, logo wordmark and placement, flavor/variant text, pack shape and material — and reference that exact same description every single time the product appears in imagePrompt/videoAudioPrompt. Treat the product itself the way CHARACTER COUNT RULE treats a person: something that must never redesign, recolor, reshape, or relabel itself between scenes. This rule only applies to genuine product/brand ads — ignore it entirely for non-commercial content, and leave styleBlock.products empty or omitted.
@@ -7473,11 +7471,11 @@ function referenceUseLine(scene){
   const joined = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
   const period = scenePeriod(scene);
   const yo = youOutfit(scene);
-  if(yo && yo.phase === 'arrival') return `[REFERENCE USE] use the supplied reference image of ${joined} for exactly the face and hair style, not the facial expression; the clothing is the one described in this prompt for each person.`;
+  if(yo && yo.phase === 'arrival') return `[REFERENCE USE] use the supplied reference image of ${joined} for exactly the face and hair style, not the facial expression, and never copy its layout, repeated views or plain background; the clothing is the one described in this prompt for each person.`;
   // Copying the reference photo's OUTFIT put modern / wrong-era clothes into period scenes.
   return period
-    ? `[REFERENCE USE] use the supplied reference image of ${joined} for exactly the face and hair style; dress ${list.length > 1 ? 'them' : 'them'} in the outfit described in this prompt, authentic to ${period} — do not copy clothing from the reference image if it does not belong to that time and place.`
-    : `[REFERENCE USE] use the supplied reference image of ${joined}, exactly face, hair style, outfit.`;
+    ? `[REFERENCE USE] use the supplied reference image of ${joined} for exactly the face and hair style, never copying its layout, repeated views or plain background; dress ${list.length > 1 ? 'them' : 'them'} in the outfit described in this prompt, authentic to ${period} — do not copy clothing from the reference image if it does not belong to that time and place.`
+    : `[REFERENCE USE] use the supplied reference image of ${joined}, exactly face, hair style, outfit — never its layout, repeated views or plain background.`;
 }
 function fullImagePrompt(scene){
   const base = endSentence(nameToDescriptor(scene.imagePrompt || '', scene).replace(/(^|[.!?]\s+)the /g, (m, pre) => pre + 'The '));
@@ -7497,6 +7495,7 @@ function fullImagePrompt(scene){
   out += thing ? ' This is the opening frame of an insert shot: the object or place itself is the only subject.'
     : sceneCast(scene).length ? ' This is the opening frame of the shot: characters in their starting pose, just before the action begins.'
     : ' This is the opening frame of the shot, just before the action begins.';
+  out += ' One single continuous picture: no picture inside a picture, no frames or panels, no grid, each person appears only once.';
   if(neg) out += ` ${neg}.`;
   const refUse = referenceUseLine(scene);
   if(refUse) out = `${refUse} ${out}`;
@@ -7875,27 +7874,89 @@ async function copyAndOpenVoice(scene, opts){
 
 // Builds the character reference-sheet prompt that produces the ONE reference
 // image uploaded per character in VideoExpress's "consistent character" mode.
-// The sheet now reserves a large, dedicated FACE PORTRAIT AREA (front + 3/4
-// close-ups and an expression strip) next to the full-body turnaround — tiny
-// faces on full-body views gave the reference-image tools too few facial
-// pixels to lock identity from scene to scene.
-const DEFAULT_ACTION_POSES = ['a warm, natural smile with a relaxed, characterful gesture', 'walking forward with a relaxed, natural gait'];
+// CHARACTER SHEET. It must NOT start with the scene style tag: that tag asks for landscapes,
+// depth layers, night light and "cinematic composition", so the image model painted a movie
+// scene (frames inside frames, clones at several distances) instead of a sheet. The sheet has
+// its own style words (medium only), and few views, because many small panels became a grid.
+const SHEET_STYLE_TAGS = {
+  '2D': 'classic 2D hand-drawn animation character design: crisp clean ink outlines, flat cel-shaded colors with one soft shadow tone, semi-realistic adult proportions, natural expressive eyes',
+  '2.5D': 'hand-painted 2D animation character design: clean visible ink line art, painted cel shading with soft brush texture, semi-realistic adult proportions, natural expressive eyes',
+  '3D': 'stylized 3D animated character design, high-end feature-animation render, expressive eyes, soft skin, sculpted stylized hair',
+  'Human': 'realistic photograph of a real human actor, natural skin texture',
+  'Photorealistic (Cinematic)': 'photorealistic studio photograph, natural skin texture, true-to-life fabric'
+};
+const SHEET_NEGATIVE = 'no scenery, no landscape, no trees, no water, no sky, no room, no fire, no fog, no light rays, no dramatic or colored lighting, no story scene, no second person, no picture inside a picture, no borders, no storyboard, no comic panels, no repeated grid, no text, no labels, no watermark';
+function sheetOutfit(c){
+  if(!/^you$/i.test(String(c.name || '').trim())) return '';
+  return (isWokeUpJob() && strangerArc() && strangerArc().arrivalOutfit) || (storyArch() && storyArch().visitorOutfit) || '';
+}
 function characterSheetPrompt(c){
   const spec = jobStyleSpec();
-  const poses = (Array.isArray(c.actionPoses) && c.actionPoses.length >= 2) ? c.actionPoses.slice(0, 2) : DEFAULT_ACTION_POSES;
-  const numericAge = c.age && /^\d+$/.test(String(c.age).trim());
-  const demoBits = [numericAge ? `${c.age}-year-old` : null, c.gender || null, c.nationality || null].filter(Boolean);
-  const ageClause = (c.age && !numericAge) ? ` (age ${c.age})` : '';
-  const identity = (demoBits.length || ageClause) ? `a ${demoBits.length ? demoBits.join(', ') + ' ' : ''}character${ageClause} — ` : '';
-  // Restates age/gender/nationality as an explicit hard constraint — image
-  // generators otherwise let apparent age/ethnicity drift between views.
-  const identityLockBits = [c.age ? `age ${c.age}` : null, c.gender || null, c.nationality || null].filter(Boolean);
-  const identityLock = identityLockBits.length ? ` This is the SAME person — ${identityLockBits.join(', ')} — in every single view; never let the apparent age, gender, ethnicity, or skin tone shift from one view to the next. A viewer comparing any two views side by side must read them as one individual, not two different people who happen to wear similar clothes.` : '';
-  const faceSpec = c.faceSignature ? ` FACE IDENTITY — must match exactly in every panel: ${c.faceSignature}.` : '';
-  const setting = jobSettingText();
-  const arrival = isWokeUpJob() && strangerArc() && strangerArc().arrivalOutfit && /^you$/i.test(String(c.name || '').trim());
-  const settingClause = arrival ? ` Outfit on this sheet: ${strangerArc().arrivalOutfit}.` : setting ? ` Wardrobe, hairstyle, and accessories are authentic to ${setting}.` : '';
-  return `${spec.tag}. Create a professional character reference sheet of ${identity}${endSentence(c.description)}${faceSpec}${settingClause} SHEET LAYOUT, landscape: (1) FACE PORTRAIT AREA — the entire left 40% of the sheet: two LARGE, sharply detailed head-and-shoulders portrait close-ups stacked vertically, a front-facing portrait on top and a 3/4-view portrait below, each filling most of its half so the face is big and crisp — eyes, irises, eyelids, eyebrows, nose, lips, jawline, cheekbones, ears, hairline, skin detail, and any distinguishing marks clearly readable; calm natural expression; soft, even frontal lighting with no shadows across the face; nothing covering the face (no hair over the eyes, no hands, props, hats, or masks). Beneath them, a row of three smaller head close-ups showing neutral, happy, and worried expressions with identical facial structure. (2) FULL-BODY TURNAROUND AREA — the right 60%: head-to-toe full-body views — front, left side, right side, back, and 3/4 view — plus two full-body action poses: ${poses[0]}, and ${poses[1]}. Keep the face visible and recognizable in every full-body view except the back view. Ensure the character remains perfectly consistent across all panels, maintaining the exact facial features, hair texture, skin tone, apparent age, and body proportions along with clothing folds.${identityLock} Rendered strictly in this style: ${job.styleBlock.description} — with soft lighting and smooth textures, against a plain background using a single flat or gently blended color only (one hue, no gradient mixing multiple colors, no scenery, no props, no texture), suitable for animation or 3D modeling reference. No text, labels, or watermarks.${spec.negative ? ` ${spec.negative}.` : ''}` + ` ${IMAGE_FACE_NEGATIVE}`;
+  const style = SHEET_STYLE_TAGS[job.characterStyle] || spec.tag;
+  const who = [c.age ? (/^\d+$/.test(String(c.age).trim()) ? `${String(c.age).trim()} years old` : `age ${c.age}`) : '', c.gender || '', c.nationality || ''].filter(Boolean).join(', ');
+  const outfit = sheetOutfit(c);
+  // Only the name of the time and place: its landscape words would bring the scenery back.
+  const place = jobSettingText().replace(/\([^)]*\)/g, '').split(/[;.\n]/)[0].trim().slice(0, 90);
+  return `CHARACTER REFERENCE SHEET (model sheet) of ONE single person on a plain, empty, light grey studio background. Drawing style: ${style}.
+LAYOUT: one wide image, 16:9, one shared background without any dividing lines. LEFT THIRD: one large head-and-shoulders portrait, facing the viewer. RIGHT TWO THIRDS: the same person standing four times in one row, all the same height, head to feet fully visible: front view, three-quarter view, side view, back view.
+PERSON${who ? ` (${who})` : ''}: ${endSentence(c.sheetDescription || c.description)}${c.faceSignature ? ` Face, identical in every view: ${endSentence(c.faceSignature)}` : ''}${outfit ? ` Outfit in every view: ${endSentence(outfit)}` : place ? ` Clothing and hair fit ${place}.` : ''}
+Neutral standing pose, arms relaxed, empty hands, calm neutral face, nothing covering the face. Even, soft, white studio light. Same face, hair, age, skin tone, body and outfit in all five views: five views of one person, not five people.
+${SHEET_NEGATIVE}${spec.negative ? `, ${spec.negative.split(',').map(x => x.trim()).filter(x => x && !/^no (text|watermark)$/i.test(x)).join(', ')}` : ''}. ${IMAGE_FACE_NEGATIVE}`;
+}
+// ↻ on a character card. Without a wish: a cleaner sheet description of the SAME person (clips are
+// not touched). With a wish ("older, shorter hair"): the look itself changes everywhere.
+const CHAR_LOOK_FIELDS = ['description', 'sheetDescription', 'faceSignature', 'visualTag', 'age', 'referenceId'];
+function swapLookInClips(from, to){
+  (job.scenes || []).forEach(sc => ['imagePrompt', 'videoAudioPrompt'].forEach(k => ['faceSignature', 'visualTag'].forEach(f => {
+    const a = String(from[f] || '').trim(), b = String(to[f] || '').trim();
+    if(a.length > 11 && b && a !== b && sc[k]) sc[k] = sc[k].split(a).join(b);
+  })));
+}
+async function regenerateCharacter(index){
+  const c = job.styleBlock.characters[index];
+  if(!c) return;
+  const key = `char-${index}`;
+  if(regenBusy.has(key)) return;
+  const el = document.getElementById(`charWish-${index}`), wish = String((el && el.value) || '').trim().slice(0, 300);
+  regenBusy.add(key); renderResults();
+  try{
+    const others = job.styleBlock.characters.filter(x => x !== c).map(x => `${x.name}: ${x.visualTag || ''}`).join('; ');
+    const system = `You write the text for ONE character's reference sheet (a model sheet on an empty background). Reply with ONLY a JSON object: {"sheetDescription": string${wish ? ', "description": string, "faceSignature": string, "visualTag": string, "age": string' : ''}}.
+sheetDescription: 60-100 words, English, only what is visible on this person: build, height, face shape and features, hair (color, length, style), skin tone, then each garment from top to bottom with fabric and color, footwear, fixed jewellery. Nothing else: no place, landscape, weather, light, camera, action, mood, story, other people, or object held in the hand.
+${wish ? `The creator wants this change: "${wish}". Apply it fully; keep everything it does not mention. description = the full character entry with the change, same format and length as the current one. faceSignature = the same kind of short face text, updated. visualTag = 4-8 words to recognise this person by eye, clearly different from: ${others || 'nobody'}. age = as before unless the change is about age.` : 'It must be exactly the SAME person with the same outfit as now: do not change, add or drop any feature or garment. Only write it more clearly and concretely than the current version, in fresh words.'}${sheetOutfit(c) ? ` The outfit is: ${sheetOutfit(c)}.` : ''}
+Clothing must fit: ${jobSettingText() || 'the story'}.`;
+    const res = await callTask('scenePrompts', system, `Name: ${c.name} (${c.role || ''}), ${c.age || '?'}, ${c.gender || ''}, ${c.nationality || ''}
+CURRENT description: ${c.description || ''}
+CURRENT faceSignature: ${c.faceSignature || ''}
+CURRENT visualTag: ${c.visualTag || ''}${c.sheetDescription ? `\nCURRENT sheetDescription (the creator did not like its image): ${c.sheetDescription}` : ''}`, { step: 'Character sheet' });
+    const txt = k => res && typeof res[k] === 'string' ? res[k].trim() : '';
+    if(!txt('sheetDescription')) throw new Error('the AI returned no description');
+    if(wish && !(txt('description') && txt('faceSignature'))) throw new Error('the AI did not return the changed look');
+    if(!(await snapshotOrAsk('Character', `Before a new character prompt for ${c.name}`, { plan: true, allClips: !!wish }))) return;
+    const before = {}; CHAR_LOOK_FIELDS.forEach(k => { before[k] = c[k] == null ? null : c[k]; });
+    c._history = (c._history || []).concat([before]).slice(-5);
+    c.sheetDescription = txt('sheetDescription');
+    if(wish){
+      ['description', 'faceSignature', 'visualTag', 'age'].forEach(k => { if(txt(k)) c[k] = txt(k); });
+      swapLookInClips(before, c);
+      delete c.referenceId; // the old photo shows the old look
+    }
+    await saveJobToStorage(true);
+    showToast(wish ? `${c.name}: new look ready — make a new sheet image and paste its new photo ID` : `${c.name}: new character sheet prompt ready`);
+  }catch(e){
+    console.error('[Generator] Character prompt failed:', e);
+    showToast(`Could not write a new prompt for ${c.name}: ${e.message}`);
+  }finally{ regenBusy.delete(key); renderResults(); }
+}
+async function undoCharacterRegen(index){
+  const c = job.styleBlock.characters[index];
+  if(!c || !c._history || !c._history.length) return;
+  const prev = c._history.pop(), now = { faceSignature: c.faceSignature, visualTag: c.visualTag };
+  CHAR_LOOK_FIELDS.forEach(k => { if(prev[k] == null) delete c[k]; else c[k] = prev[k]; });
+  swapLookInClips(now, c);
+  await saveJobToStorage(true);
+  renderResults();
+  showToast(`${c.name}: previous character prompt restored`);
 }
 async function copyCharacter(index){
   const c = job.styleBlock.characters[index];
@@ -8775,7 +8836,6 @@ function renderResults(){
         <div class="cd">${escHtml(c.description)}</div>
         <div class="cd" style="margin-top:8px;"><b>Called in video prompts:</b> ${escHtml(c.visualTag || fallbackVisualTag(c))}</div>
         ${c.faceSignature ? `<div class="cd" style="margin-top:8px;"><b>Face signature:</b> ${escHtml(c.faceSignature)}</div>` : ''}
-        ${Array.isArray(c.actionPoses) && c.actionPoses.length ? `<div class="cd" style="margin-top:8px;"><b>Sheet poses:</b> ${escHtml(c.actionPoses.join(' · '))}</div>` : ''}
         <div class="ref-id-field">
           <label for="refId-${i}"><b>VideoExpress reference photo ID</b> <span>(the image's data-ident in the Reference Photo library)</span></label>
           <input type="text" id="refId-${i}" inputmode="numeric" placeholder="e.g. 46129371" value="${escHtml(c.referenceId || '')}" onchange="setCharacterReferenceId(${i}, this.value)">
@@ -8783,6 +8843,14 @@ function renderResults(){
         <div class="btn-row" style="margin-top:12px;">
           <button class="btn btn-video" onclick="copyCharacter(${i})">Copy Character Sheet</button>
           <button class="btn btn-voice" onclick="copyToArtistly(${i})">Copy → Artistly</button>
+        </div>
+        <div class="ref-id-field">
+          <label for="charWish-${i}"><b>What should change?</b> <span>(optional, e.g. "older, shorter hair" — leave empty to keep the same person)</span></label>
+          <input type="text" id="charWish-${i}" maxlength="300" placeholder="Same person, new prompt">
+        </div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="btn btn-regen" title="Write a new character sheet prompt" onclick="regenerateCharacter(${i})" ${regenBusy.has('char-' + i) ? 'disabled' : ''}>${regenBusy.has('char-' + i) ? '⏳ Generating…' : '↻ Generate again'}</button>
+          ${c._history && c._history.length ? `<button class="btn btn-undo" title="Go back to the previous character prompt" onclick="undoCharacterRegen(${i})">↩ Undo</button>` : ''}
         </div>
       </div>
     </details>`).join('')}
