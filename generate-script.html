@@ -535,6 +535,17 @@
     </div>
 
     <div class="field">
+      <label>Storytelling mode</label>
+      <select id="storyMode" class="select-full" onchange="onStoryModeChange()">
+        <option value="auto" selected>Auto (Recommended)</option>
+        <option value="cinematic">Cinematic Immersive Story</option>
+        <option value="survival">Survival Countdown</option>
+        <option value="mystery">Mystery &amp; Revelation</option>
+      </select>
+      <div class="hint" id="storyModeHint">The AI reads your source and topic, picks the structure that fits best, and tells you why in the story plan. No extra AI request.</div>
+    </div>
+
+    <div class="field">
       <label>If the source is shorter than the target length</label>
       <select id="expandMode" class="select-full" onchange="try{localStorage.setItem('expandMode', this.value)}catch(e){}">
         <option value="expand">Expand the story — add faithful new scenes, places &amp; side threads (recommended)</option>
@@ -924,14 +935,25 @@ function isModernPeriod(p){ return /\b(today|modern|present[- ]day|contemporary|
 const PERIOD_NEGATIVE = 'no modern clothing on anyone, no t-shirts, no jeans, no hoodies, no sneakers, no baseball caps, no sunglasses, no wristwatches, no phones, no backpacks, no zippers, no plastic';
 const ARRIVAL_NEGATIVE = 'no modern clothing on any background person or local, no phones, no sunglasses, no wristwatches, no backpacks, no plastic';
 function periodNegative(scene){ const yo = youOutfit(scene); if(yo && yo.phase === 'arrival' && !isModernPeriod(scenePeriod(scene))) return ARRIVAL_NEGATIVE; const p = scenePeriod(scene); return p && !isModernPeriod(p) ? PERIOD_NEGATIVE : ''; }
+const BEFORE_PEOPLE_RE = /\b(dinosaurs?|jurassic|cretaceous|triassic|permian|carboniferous|devonian|cambrian|ordovician|silurian|archean|hadean|proterozoic|precambrian|mesozoic|paleozoic|eocene|(?:million|billion) years|\d+ ?(?:mya|ma)\b)/i;
+function beforePeopleLine(scene){
+  const p = scenePeriod(scene);
+  if(!p || !BEFORE_PEOPLE_RE.test(p) || /human|homo |hominin|people|tribe/i.test(p)) return '';
+  const yo = youOutfit(scene);
+  return `Period: ${p} — long before humans: only the landscape, plants and animals of exactly this time; no other people, no buildings, no tools.${yo ? ` ${cap(characterDescriptor(youNameIn(scene), scene))} wears ${yo.text}.` : ''}`;
+}
 function periodVideoLine(scene){
   const p = scenePeriod(scene);
+  { const b = beforePeopleLine(scene); if(b) return b; }
+  if(p && isObjectScene(scene)) return `Period: ${p} — every object, material and building belongs to this exact time and place.`;
   const yo = youOutfit(scene);
   if(p && yo && yo.phase === 'arrival') return `Period: ${p} — all local and background people wear clothing of this exact time and place. ${youOutfitLine(scene)}`;
   return p ? `Period: ${p} — every person who appears, background people included, wears clothing of this exact time and place${isModernPeriod(p) ? '' : '; nobody in modern clothes'}.` : '';
 }
 function periodWardrobeLine(scene){
   const p = scenePeriod(scene);
+  { const b = beforePeopleLine(scene); if(b) return b; }
+  if(p && isObjectScene(scene)) return `Period: ${p}. Every object, tool, material and building is authentic to this exact time and place; nothing modern or anachronistic.`;
   const yo = youOutfit(scene);
   if(p && yo && yo.phase === 'arrival') return `Period: ${p}. All local and background people wear clothing, hairstyles, jewellery and accessories authentic to this exact time and place, with matching tools, props and architecture. ${youOutfitLine(scene)}`;
   return p ? `Period: ${p}. Every person in the frame — main characters and background people alike — wears clothing, hairstyles, jewellery and accessories authentic to this exact time and place, with matching tools, props and architecture; no modern or anachronistic clothing.${yo ? ` ${youOutfitLine(scene)}` : ''}` : '';
@@ -946,9 +968,84 @@ function youOutfitLine(scene){
     : `${cap(who)} now wears ${yo.text}.`;
 }
 // Prepends the style (+ setting, when one was chosen) tag to a prompt body.
-function withStyleHeader(body){
-  const spec = jobStyleSpec();
-  const setting = jobSettingText();
+// --- Pictures of things: detail, document, map, diagram, place ---------------
+// The style tags describe characters ("expressive eyes"…). On a picture of a map
+// or a tool those words make the image model paint a person, so object shots use
+// the same medium without them.
+const OBJECT_STYLE_TAGS = {
+  '2D': 'Classic 2D hand-drawn animation background art, flat 2D illustration: crisp clean ink outlines, flat cel-shaded color fills with one soft shadow tone, simple graphic forms, hand-painted, like an insert shot in a traditional hand-drawn animated feature film — clearly drawn, NOT CGI. 16:9 cinematic composition, film-quality color grading',
+  '2.5D': '2.5D animated illustration: hand-painted objects and environments with clean visible ink line art and painted cel shading with soft brush texture, deep layered parallax painted planes — like an insert shot in a premium hand-drawn animated feature, clearly drawn and painted, NOT CGI. 16:9 cinematic composition, dramatic painted light, film-quality color grading',
+  '3D': 'Stylized 3D animated CGI, high-end feature-animation render, richly detailed props and environments, tactile materials, global illumination, rendered in a 3D animation engine',
+  'Human': 'Live-action cinematic footage, real-world locations, real objects and materials, natural textures'
+};
+const OBJECT_VISUALS = ['detail', 'document', 'map', 'diagram'];
+const VISUAL_KINDS = ['character', 'crowd', 'pov', 'place'].concat(OBJECT_VISUALS);
+function normVisual(v){
+  const t = String(v || '').trim().toLowerCase();
+  return VISUAL_KINDS.find(k => t === k) || (/map|route/.test(t) ? 'map' : /diagram|cutaway|cross|chart|compar|timeline/.test(t) ? 'diagram' : /docu|letter|scroll|record|painting|archive|newspaper/.test(t) ? 'document' : /detail|object|tool|insert|close|food|hand/.test(t) ? 'detail' : /place|landscape|establish|environment|location|building/.test(t) ? 'place' : /pov|point of view/.test(t) ? 'pov' : /crowd|worker|people/.test(t) ? 'crowd' : /char|person|hero/.test(t) ? 'character' : '');
+}
+function sceneCast(scene){ return ((scene && scene.charactersInScene) || []).filter(Boolean); }
+function sceneVisual(scene){
+  if(scene && scene.visual) return normVisual(scene.visual);
+  const r = scene && ((job && job.treatment && job.treatment.outline) || []).find(x => +x.row === +scene.outlineRow);
+  return r ? normVisual(r.visual) : '';
+}
+const ANY_PERSON_RE = /\b(m[ae]n|wom[ae]n|boys?|girls?|child(?:ren)?|persons?|people|crowds?|figures?|workers?|labou?rers?|soldiers?|guards?|kings?|queens?|rulers?|pharaohs?|emperors?|engineers?|farmers?|merchants?|vendors?|villagers?|locals?|passers?-?by|onlookers?|sailors?|servants?|slaves?|priests?|famil(?:y|ies)|he|she|they)\b/i;
+// A clip with no cast whose subject is a thing or an empty place.
+function isObjectScene(scene){
+  if(!scene || sceneCast(scene).length) return false;
+  const v = sceneVisual(scene);
+  if(OBJECT_VISUALS.includes(v)) return true;
+  if(v === 'crowd' || v === 'pov') return false;
+  return !ANY_PERSON_RE.test(String(scene.imagePrompt || '').replace(/\b(?:no|without|empty of)\s+(?:\w+\s+){0,2}\w+/gi, ' '));
+}
+function objectStyleTag(){ const spec = jobStyleSpec(); return OBJECT_STYLE_TAGS[job ? job.characterStyle : currentStyle] || spec.tag; }
+function objectNegative(scene){
+  const hands = /\bhands?\b|\bfingers?\b/i.test(`${scene.imagePrompt || ''} ${scene.videoAudioPrompt || ''}`);
+  return `${hands ? 'no faces, only the hand is visible' : 'no people, no faces'}, no portrait${/^(document|map|diagram)$/.test(sceneVisual(scene)) ? ', no readable or garbled lettering' : ''}`;
+}
+// How many clips should show something other than a named character, per kind of video.
+function visualMixTarget(topicText, mode){
+  const v = detectNarrativeVoice(topicText);
+  if(!v && mode === 'mystery') return { open: 0.35, object: 0.2, run: 4 };
+  if(!v && mode === 'survival') return { open: 0.3, object: 0.14, run: 4 };
+  if(v === 'vlog' || v === 'ads') return null;
+  return v === 'howto' ? { open: 0.5, object: 0.3, run: 3 } : v === 'documentary' ? { open: 0.45, object: 0.25, run: 3 } : v === 'wokeup' ? { open: 0.35, object: 0.18, run: 4 } : { open: 0.2, object: 0.1, run: 5 };
+}
+// The prompt rules read the form. While an existing job is being continued (also after
+// loading it, when the form is empty) they must follow that job instead.
+let ruleJob = null;
+function activeTopic(){ return ruleJob ? (ruleJob.currentTopic || '') : document.getElementById('topic').value; }
+function activeSpeech(){
+  const sp = ruleJob && ruleJob.speechMode;
+  return sp ? { dialogue: !!sp.dialogue, narration: !!sp.narration } : { dialogue: document.getElementById('dialogueMode').checked, narration: document.getElementById('narrationFirst').checked };
+}
+// "Dialogue only": every clip needs a visible speaker, so pictures without people can't be required.
+function isDialogueOnlyJob(){
+  const sp = job && job.speechMode;
+  if(sp) return !!sp.dialogue && !sp.narration;
+  const sc = (job && job.scenes) || [];
+  return sc.some(s => s.dialogue) && !sc.some(s => s.narrationLine);
+}
+function visualMixRule(){
+  if(activeSpeech().dialogue && !activeSpeech().narration && detectNarrativeVoice(activeTopic()) !== 'silent') return '';
+  const planMode = ruleJob ? jobStoryMode() : storyModeFromForm();
+  const t = visualMixTarget(activeTopic(), planMode);
+  if(!t) return '';
+  const pc = x => Math.round(x * 100);
+  const autoNote = !ruleJob && planMode === 'auto' && !detectNarrativeVoice(activeTopic()) ? ' If you choose the "mystery" storytelling mode: at least 35% and 20%. If you choose "survival": at least 30% and 14%.' : '';
+  return `\nVISUAL MIX — HARD CONSTRAINT (wins over any rule that asks for the main character in most scenes): the narration tells the story, the picture shows whatever makes that sentence CLEAR. Often that is a thing, not a person. Give EVERY outline row "visual", one of:
+"character" — a named character acting; "crowd" — unnamed people of the time at work; "pov" — what the main character sees; "place" — landscape, building, street, scale; "detail" — a close shot of one tool, material, food, clue or object in use (a hand may enter the frame, no face); "document" — a letter, scroll, decree, ledger, plan, painting, coin or carved stone of the time; "map" — an illustrated map with a route, border or distance; "diagram" — how something works: a cutaway, cross-section, layers, before/after or size comparison, drawn in the video's own render style and in a way that fits the period.
+TARGET over the whole story: at least ${pc(t.open)}% of rows are NOT "character", and at least ${pc(t.object)}% are "detail", "document", "map" or "diagram"; never more than ${t.run} "character" rows in a row.${autoNote}
+CHOOSE BY THE SENTENCE: a method or how something works → diagram or detail; a distance, journey or place name → map; an order, law, price, plan, date or proof → document; a number or size → diagram or place with something for scale; a clue, danger or custom → detail; a decision or a feeling → character.
+FOR EVERY ROW THAT IS NOT "character": "charactersInScene" is [], "blocking" is [], "speaker" is null, the spoken line (if this job has one) is a "narrationLine", and imagePrompt starts with the thing itself — exact form, material, wear, size, the surface it lies on, one light source — and never mentions a named character. "detail", "document", "map" and "diagram" show no person at all, except an anonymous hand (CROWD & SCENE POPULATION does not apply to them). videoAudioPrompt gives the thing one real movement: a flame moves the shadow, dust falls, a page is turned, a line draws itself along the route, water fills the channel, the camera slides closer.
+TEXT IN PICTURES: AI images cannot spell. Documents and maps show ink marks, seals, symbols and lines, never words, numbers or labels that must be read — the narration says them.
+Each of these pictures must be accurate to its time and place, must add information the viewer needs, and must differ from the other ones.`;
+}
+function withStyleHeader(body, objectShot, scene){
+  const spec = objectShot ? { tag: objectStyleTag() } : jobStyleSpec();
+  const own = scene && ((job && job.treatment && job.treatment.outline) || []).find(r => +r.row === +scene.outlineRow);
+  const setting = (own && own.era) ? own.era : jobSettingText();
   const head = `${spec.tag}.${setting ? ` Setting: ${setting}.` : ''}`;
   return `${head} ${body || ''}`.trim();
 }
@@ -2067,17 +2164,17 @@ function detectNarrativeVoice(topicText){
   return '';
 }
 
-function speechModeRule(){ const r = speechModeRuleCore(); return detectNarrativeVoice(document.getElementById('topic').value) === 'silent' ? r : r + NO_SILENT_SCENES_RULE; }
+function speechModeRule(){ const r = speechModeRuleCore(); return detectNarrativeVoice(activeTopic()) === 'silent' ? r : r + NO_SILENT_SCENES_RULE; }
 const NO_SILENT_SCENES_RULE = `\nNO SILENT SCENES — HARD CONSTRAINT: every scene in this batch must carry a spoken line ("narrationLine" or "dialogue", per the speech mode above), including establishing shots, reaction shots, transitions, quiet moments and "breather" rows. A breather is quiet in action and tone, never silent: give it a slower, calmer, reflective line of the same full length. Before finalizing, check every scene object — if both "narrationLine" and "dialogue" are null, write the missing line.`;
 function speechModeRuleCore(){
-  const narrativeVoice = detectNarrativeVoice(document.getElementById('topic').value);
+  const narrativeVoice = detectNarrativeVoice(activeTopic());
 
   if(narrativeVoice === 'silent'){
     return `\nSPEECH MODE — SILENT / CINEMATIC: This retelling has no spoken dialogue and no voiceover narration at all. Set both "dialogue" and "narrationLine" to null for every single scene — the story must be told entirely through visuals, action, and composition. Do not add a "narratorVoice" field to the treatment object.`;
   }
 
-  const dialogueMode = document.getElementById('dialogueMode').checked;
-  const narrationMode = document.getElementById('narrationFirst').checked;
+  const dialogueMode = activeSpeech().dialogue;
+  const narrationMode = activeSpeech().narration;
   const durationNote = `fill the scene's full 8-10 second duration — roughly 20-25 English words, or roughly 35-45 syllables in whichever language is actually requested (see the NOTE on syllable pacing below the schema — a monosyllabic language like Vietnamese, Chinese, or Thai needs roughly 35-45 words, not 20-25, to fill the same 8-10 seconds), at natural speaking pace, a complete, well-built line with real cinematic weight (sensory imagery, not a flat statement of facts), not a short fragment`;
 
   // Flavors WHICHEVER speech mode is active below with a specific narrator/
@@ -2109,6 +2206,380 @@ function speechModeRuleCore(){
 
 
 // ---------------------------------------------------------------------------
+// STORYTELLING MODES — three story architectures on top of the one existing
+// pipeline (plan → plan check → scene batches). A mode decides how the story is
+// ORGANIZED: its sequences, how tension grows, what is revealed when, and what
+// the ending must deliver.
+//   job.storyModeSetting         what the user picked: auto | cinematic | survival | mystery
+//   treatment.storyMode          { mode, by: 'user' | 'auto' | 'fallback', reason }
+//   treatment.storyArchitecture  the plan's architecture (question, sequences, …)
+//   outline row                  sequence / change / reveal
+//   scene.storyMeta              the same facts stamped on each written clip (by code)
+// Jobs without treatment.storyMode (made before this) get none of it.
+// ---------------------------------------------------------------------------
+const STORY_MODES = {
+  cinematic: {
+    label: 'Cinematic Immersive Story',
+    hint: 'The viewer lives inside another world: experience, discovery, people, a real conflict and an emotional payoff.',
+    functions: [
+      ['hook', 'Hook', 'drop the viewer into an intriguing situation; no explanation first'],
+      ['immersion', 'Immersion', 'the place through the senses and the protagonist\'s immediate problem'],
+      ['discovery', 'Discovery', 'how this world works, learned by doing, by mistakes and through people'],
+      ['conflict', 'Conflict', 'a meaningful obstacle, social challenge, mystery or threat takes hold'],
+      ['escalation', 'Escalation', 'each new challenge changes the circumstances and closes an easy way out'],
+      ['crisis', 'Crisis', 'a critical decision where failure has a real price'],
+      ['resolution', 'Resolution', 'the central question is settled with an emotional payoff']
+    ],
+    plan: `Built from LIVED EXPERIENCE. Tension comes from belonging or not belonging, from people, and from what the protagonist stands to lose; information arrives only through actions, objects, people and consequences. The protagonist at the end can do, understand or feel something they could not at the start, and the ending proves it on screen. Use second person ("you") when the topic puts the viewer inside the world; when the source is a finished story about someone, keep that person's story. Plan at least a few rows of meaningful human interaction that change a relationship. No history lecture; never two rows that teach the same kind of thing.
+  "modeData": { "discoveries": [{ "row": number, "what": what is learned, "how": the action or mistake that teaches it }], "relationships": [{ "who": string, "from": how they treat the protagonist first, "to": how it ends }], "crisisChoice": { "row": number, "choice": string, "price": string } }`,
+    write: 'CINEMATIC IMMERSIVE STORY: write from inside the experience. Facts arrive through touch, objects, people and consequences, never as explanation. The camera stays close to what the protagonist wants or fears in this moment. Each clip shows one thing the protagonist can now do, know, lose or feel that they could not before.'
+  },
+  survival: {
+    label: 'Survival Countdown',
+    hint: 'Harder and harder conditions, real decisions, and a clear final answer: how long would you survive, and why?',
+    functions: [
+      ['hook', 'Hook', 'the survival question with its stakes, in the first seconds'],
+      ['conditions', 'Survival conditions', 'environment, resources, body limits, starting situation'],
+      ['first-threat', 'First threat', 'the first problem that can really kill'],
+      ['adaptation', 'Adaptation', 'what the protagonist tries, learns and changes'],
+      ['escalating-threats', 'Escalating threats', 'different kinds of danger, each creating a NEW problem'],
+      ['breaking-point', 'Breaking point', 'the strategies that worked are no longer enough'],
+      ['verdict', 'Final verdict', 'the outcome, the deciding factors, the answer to the question']
+    ],
+    plan: `Built as a COUNTDOWN. Everything is measured against staying alive: time passed, body, water, food, warmth, shelter, strength. Supplies and injuries carry over from row to row and never reset by themselves. Every threat is a different KIND (weather, food, water, injury, disease, terrain, predator, air, isolation, social…), is a consequence of the setting or of an earlier decision, and leaves the protagonist with less than before. Decisions matter: a good or bad choice early must be felt later. When the topic compares several eras or places, each one is its own short round with its own deciding threat, told differently each time and never as the same arrive–struggle–die loop; order them so the pressure or the surprise grows, give those rows "era", and let the verdict compare them. Realistic and consistent with the setting; never danger just to fill a scene. Never invent exact survival numbers: use well-known limits or honest ranges ("a few days", "about three days without water"). The verdict answers the original question plainly.
+  "modeData": { "conditions": [string] (what the place gives and takes), "resources": [string], "threats": [{ "row": number, "type": string, "severity": 1-5, "problem": string, "response": what the protagonist does about it, "leaves": what is worse or changed afterwards }], "decisions": [{ "row": number, "choice": string, "feltAtRow": number }], "breakingPoint": { "row": number, "why": why the earlier strategies fail }, "verdict": { "row": number, "answer": string, "factors": [string] } }`,
+    write: 'SURVIVAL COUNTDOWN: the body tells the time. Keep hunger, cold, injuries, dirt, supplies and strength exactly as the clips before left them, and make the wear visible. Each clip changes the odds: something is gained, used up, broken or learned. The narration weighs a decision and its cost in plain words; it never gives an exact survival number that the research notes do not support, and never answers the main question before the verdict.'
+  },
+  mystery: {
+    label: 'Mystery & Revelation',
+    hint: 'One strong question, clues, a contradiction that flips what you believed, and a revelation that was earned.',
+    functions: [
+      ['mystery', 'Mystery', 'a fascinating question, contradiction or unexplained event'],
+      ['evidence', 'Initial evidence', 'the first clues, objects, places, documents or observations'],
+      ['investigation', 'Investigation', 'each step answers something small and opens something bigger'],
+      ['contradiction', 'Contradiction', 'evidence that breaks the first explanation'],
+      ['revelation', 'Deeper revelation', 'the more important explanation, supported by clues shown earlier'],
+      ['consequence', 'Consequence', 'why it matters and what it changes'],
+      ['payoff', 'Final payoff', 'the question settled as far as the evidence allows; a strong last impression']
+    ],
+    plan: `Built as an INVESTIGATION. The viewer thinks along: every row gives, tests, breaks or connects evidence. Give the viewer a believable first explanation early, let the evidence support it, then break it with the contradiction. The revelation uses at least two clues that were clearly SHOWN before, so it feels earned. Contradictions deepen the question, they never confuse it. Mark what each piece of evidence is: "fact" (established), "theory" (argued by researchers) or "speculation". Never invent finds, documents, experts, quotes or dates; for real history, real names and places stay real. If the real answer is unknown, the revelation is the strongest explanation the evidence allows, and the payoff says honestly what is still open. Someone or something must carry the search (an investigator, a witness of the time, or the narrator following the trail) with a personal reason to care.
+  "modeData": { "evidence": [{ "row": number, "what": string, "status": "fact"|"theory"|"speculation", "usedRow": the later row where it matters }], "firstExplanation": what the viewer believes first, "contradiction": { "row": number, "evidence": string, "breaks": string }, "revelation": { "row": number, "answer": string, "supportedBy": [rows of the clues] }, "stillOpen": string or null }. If STORY DOCTOR applies, its secret is this revelation, its plants are this evidence, Mystery A is the first explanation and Mystery B is what the contradiction opens.`,
+    write: 'MYSTERY & REVELATION: the picture is the evidence. Show the clue clearly before anyone interprets it, and let the viewer reach a conclusion one moment before the voice does. Say what kind of knowledge it is in natural words ("we know", "many researchers think", "nobody can prove"). Each clip gives, tests, breaks or connects one piece of evidence. Never hint the revelation before its row.'
+  }
+};
+const STORY_MODE_KEYS = Object.keys(STORY_MODES);
+function normStoryMode(v){
+  const t = String(v || '').toLowerCase();
+  return STORY_MODE_KEYS.find(k => t === k) || (/surviv|countdown/.test(t) ? 'survival' : /myster|revel/.test(t) ? 'mystery' : /cinema|immers/.test(t) ? 'cinematic' : '');
+}
+function storyModeFromForm(){ const el = document.getElementById('storyMode'); return (el && normStoryMode(el.value)) || 'auto'; }
+function onStoryModeChange(){
+  const m = storyModeFromForm(), el = document.getElementById('storyModeHint');
+  if(el) el.textContent = m === 'auto' ? 'The AI reads your source and topic, picks the structure that fits best, and tells you why in the story plan. No extra AI request.' : STORY_MODES[m].hint;
+}
+function jobStoryMode(){ const s = job && job.treatment && job.treatment.storyMode; return (s && normStoryMode(s.mode)) || ''; }
+function storyArch(){ const a = job && job.treatment && job.treatment.storyArchitecture; return a && typeof a === 'object' && !Array.isArray(a) ? a : null; }
+// Vlogs and ads have their own shape; Auto leaves them alone. A manual choice always counts.
+function storyModeApplies(setting, topic){ return setting !== 'auto' || !/^(vlog|ads)$/.test(detectNarrativeVoice(topic)); }
+// Used only when the AI names no valid mode, so a plan never ends up without one.
+function guessStoryMode(text){
+  const t = String(text || '').toLowerCase();
+  if(/\bsurviv\w*|how long (?:would|could|can) (?:you|humans?|we)\b|\blast \d+ (?:days|hours|years)|\bstranded\b/.test(t)) return 'survival';
+  if(!isWokeUpAngle(t) && /\bmyster\w*|\bunexplained\b|\bunsolved\b|what really happened|\bthe secret (?:of|behind)\b|\bvanish\w*|\bdisappear\w*|\blost (?:civili[sz]ation|city|kingdom)|\bforgotten technolog\w*/.test(t)) return 'mystery';
+  return 'cinematic';
+}
+// "How Long Would You Survive…?" typed as the angle with an empty Source is a full brief, not a style.
+function isTopicBrief(t){ t = String(t || '').trim(); return t.split(/\s+/).length >= 4 && !/\b(style|retelling|tone|twist|audience|setting|industry|angle|dialogue|narration)\b/i.test(t); }
+function isShortBrief(source){ return String(source || '').trim().split(/\s+/).length <= 40; }
+
+// --- Stage 1: the planning rule --------------------------------------------
+function storyModeBlock(k){
+  const m = STORY_MODES[k];
+  return `MODE "${k}" — ${m.label.toUpperCase()}
+  Sequence functions, in story order: ${m.functions.map(f => `"${f[0]}" (${f[2]})`).join(' → ')}.
+  ${m.plan}`;
+}
+function storyModePlanRule(setting, topic, source){
+  if(!storyModeApplies(setting, topic)) return '';
+  const auto = setting === 'auto';
+  const voice = detectNarrativeVoice(topic);
+  return `\nSTORYTELLING MODE — THE ARCHITECTURE OF THIS STORY (HARD CONSTRAINT). Think like a storyteller first: decide the question, the escalation and the ending, THEN divide them into rows. A list of good single scenes is a failure.
+${auto ? `CHOOSE THE MODE FIRST. Read the source, the topic and what the viewer comes for, and pick the ONE mode that is the dominant narrative purpose:
+- "cinematic": living an experience, historical immersion, an alternate life, a personal or emotional story;
+- "survival": staying alive, endurance, environmental threats, comparing survival;
+- "mystery": an unsolved question, hidden evidence, a historical puzzle, a discovery.
+Judge the real content, not single words: a survival moment inside a life story is still "cinematic"; a ruined city is "mystery" only if the video is about finding out what happened.${voice === 'wokeup' ? ' A "What If You Woke Up" topic is normally "cinematic"; choose another only if the topic itself asks how long you would survive or what the hidden truth is.' : ''}
+Put it in the treatment object: "storyMode": { "mode": "cinematic"|"survival"|"mystery", "reason": one or two plain sentences, for the creator, on why it fits this content }.
+Then use ONLY that mode's architecture:
+${STORY_MODE_KEYS.map(storyModeBlock).join('\n')}` : `The creator chose this mode; do not use another one. Put "storyMode": { "mode": "${setting}", "reason": one sentence on how it serves this topic } in the treatment object.
+${storyModeBlock(setting)}`}
+Also add to the treatment object "storyArchitecture": { "question": the central story question, "promise": what the viewer will get for staying to the end, "hook": the exact opening moment, "progression": how the protagonist (or the viewer's understanding) changes from start to end, "emotionalPath": 4-7 feelings in order, "escalation": how each stage gets harder or deeper than the last and why, "payoff": how the ending answers the question, "sequences": [{ "id": "S1", "name": a short title for THIS story, "function": one of the mode's functions, "goal": what this sequence must achieve, "events": 2-4 key events, "character": what it does to the protagonist (skill, belief, relationship, body), "change": what is different when it ends, "reveals": what the viewer learns, "withholds": what is kept back and until when, "emotion": the main feeling, "leadsTo": why the next sequence MUST follow (because…, but…) }], "visitorOutfit": only when a person from today is placed in another time or place: their plain present-day clothes in one phrase (no logos, no phone, no bag), else null, "modeData": as described for the mode }. Protagonist, conflicts, stakes, midpoint and climax belong in "storySpine", not here.
+WHO DECIDES WHAT: the storytelling mode decides structure, tension, what is revealed and how it ends; the retelling angle decides voice, point of view and visual style. They work together: a fable told as a mystery is still a fable. A second-person protagonist is one character named exactly "You", never a proper name.
+SEQUENCES: every function of the mode is covered, in a sensible order. A function may need several sequences (escalation usually does) or one short one; two functions may share one sequence in a short video. Give each the number of rows its content needs, never an equal share, and keep the last function short.
+Give EVERY outline row also: "sequence": the id it belongs to; "change": what is different AFTER this row, max 14 words ("the only water skin is torn", "the guard now knows your face"), never a mood; "reveal": what the viewer learns here, or "withheld: …" for something deliberately kept back.
+STORY TEST for every row: remove it — does the next row still make sense without it? Then replace it with a stronger event (the row count stays). Two rows are THE SAME EXPERIENCE when they have the same function, the same kind of obstacle or the same discovery, even in different places; keep the stronger one. Coming back to a place is good when circumstances or relationships have changed. No second ending after the payoff.
+${isShortBrief(source) ? 'THE SOURCE IS ONLY A TOPIC, NOT A FINISHED STORY: build the story yourself. First add "worldNotes" to the treatment object: 12-20 short, accurate facts this story will use (real people, names, places and dates stay real — this overrides RENAME EVERYONE; only invented people get new names). sourceBeats are then the beats of the story you build from them. Never invent facts for drama.\n' : 'If the source is a finished story, keep its events, point of view and outcome; the mode decides order, emphasis, what is held back and how the ending lands. Do not add events that contradict it.\n'}WITH OTHER RULES: length, row count, outro, STORY DOCTOR, STORY SPINE and VISUAL MIX still apply and describe the SAME story, not a second one: the climax is the ${auto ? 'crisis / breaking point / revelation' : setting === 'survival' ? 'breaking point' : setting === 'mystery' ? 'revelation' : 'crisis'}.${voice === 'wokeup' ? ' The WHAT IF YOU WOKE UP rule keeps its perspective, stranger arc, danger line, experiences and "Act N" labels; sequences GROUP the acts (for "cinematic": Act 1 hook, Act 2 immersion, Acts 3-4 discovery and conflict, Acts 5-7 escalation, Act 8 crisis, Acts 9-10 resolution). In another mode the mode decides what the acts are about and how the ending answers the question.' : voice === 'howto' ? ' The HOW TO DO EVERYTHING rule keeps its eras and "Part N" labels; sequences GROUP the parts and the mode decides how tension and information are organized.' : ' If the story visits several times or places, give every row "era" (its exact time and place).'}
+INTERNAL ONLY: mode names, sequence names and function names never appear in narration, dialogue, titles or pictures.\n`;
+}
+// After the plan arrives: settle the mode (a manual choice always wins) and tidy the architecture.
+function settleStoryMode(j, setting, topic, source){
+  j.storyModeSetting = setting;
+  const t = j.treatment;
+  if(!t) return;
+  if(!storyModeApplies(setting, topic)){ delete t.storyMode; delete t.storyArchitecture; return; }
+  const raw = t.storyMode && typeof t.storyMode === 'object' ? t.storyMode : { mode: t.storyMode };
+  const said = normStoryMode(raw.mode), reason = String(raw.reason || '').trim().slice(0, 400);
+  const mode = setting !== 'auto' ? setting : (said || guessStoryMode(`${topic} ${source}`));
+  t.storyMode = { mode, by: setting !== 'auto' ? 'user' : said ? 'auto' : 'fallback', reason: said === mode || !said ? reason : '' };
+  t.storyArchitecture = normalizeStoryArch(t.storyArchitecture, mode);
+}
+function storyFunctionKey(v, mode){
+  const slug = x => String(x || '').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
+  const t = slug(v);
+  if(!t) return '';
+  const fs = STORY_MODES[mode].functions;
+  const hit = fs.find(f => f[0] === t || slug(f[1]) === t);
+  if(hit) return hit[0];
+  const like = {
+    survival: [[/condition|setup|environment/, 'conditions'], [/escalat|threats/, 'escalating-threats'], [/first|threat/, 'first-threat'], [/break|crisis|climax/, 'breaking-point'], [/verdict|final|resol|payoff/, 'verdict'], [/adapt/, 'adaptation'], [/hook|open/, 'hook']],
+    mystery: [[/contradict|twist/, 'contradiction'], [/revel|reveal|climax/, 'revelation'], [/conseq/, 'consequence'], [/payoff|final|resol/, 'payoff'], [/evidence|clue/, 'evidence'], [/invest/, 'investigation'], [/hook|open|myster/, 'mystery']],
+    cinematic: [[/resol|payoff|ending/, 'resolution'], [/crisis|climax/, 'crisis'], [/escal/, 'escalation'], [/discover/, 'discovery'], [/conflict|obstacle/, 'conflict'], [/immers/, 'immersion'], [/hook|open/, 'hook']]
+  }[mode];
+  return (like.find(([re]) => re.test(t)) || [])[1] || '';
+}
+function normalizeStoryArch(a, mode){
+  if(!a || typeof a !== 'object' || Array.isArray(a) || !mode) return null;
+  const s = (v, n) => String(v == null ? '' : Array.isArray(v) ? v.join(' → ') : v).trim().slice(0, n || 400);
+  const out = {};
+  ['question', 'promise', 'hook', 'progression', 'emotionalPath', 'escalation', 'payoff'].forEach(k => { out[k] = s(a[k]); });
+  out.sequences = (Array.isArray(a.sequences) ? a.sequences : []).filter(x => x && typeof x === 'object').map((x, i) => ({
+    id: s(x.id, 12) || `S${i + 1}`, name: s(x.name, 80) || `Sequence ${i + 1}`, function: storyFunctionKey(x.function, mode) || storyFunctionKey(x.name, mode),
+    goal: s(x.goal), events: s(x.events), character: s(x.character), leadsTo: s(x.leadsTo), change: s(x.change), reveals: s(x.reveals), withholds: s(x.withholds), emotion: s(x.emotion, 60)
+  }));
+  if(a.visitorOutfit && !/^(null|none|no|n\/a)\b/i.test(String(a.visitorOutfit).trim())) out.visitorOutfit = s(a.visitorOutfit, 160);
+  out.modeData = a.modeData && typeof a.modeData === 'object' && !Array.isArray(a.modeData) ? a.modeData : {};
+  return out;
+}
+function storySequenceOf(row, arch){
+  const a = arch || storyArch(), k = String((row && row.sequence) || '').trim().toLowerCase();
+  return (a && k && (a.sequences || []).find(x => x.id.toLowerCase() === k || x.name.toLowerCase() === k)) || null;
+}
+
+// --- Plan check: does the plan follow its mode? No AI call. -----------------
+const STORY_STOP = new Set('the and that this with from into your you are now has have had was were will can could would not but his her their them they its more than then still only just about what when who how one two for out off over under again after before'.split(' '));
+function storyWords(t){ return new Set(String(t || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 2 && !STORY_STOP.has(w)).map(w => w.replace(/(?:ing|ed|es|s)$/, ''))); }
+function storyOverlap(a, b){ if(a.size < 3 || b.size < 3) return 0; let n = 0; a.forEach(w => { if(b.has(w)) n++; }); return n / (a.size + b.size - n); }
+// Short notes share common words by chance, so a match needs four shared words or a near-copy.
+function sameStoryNote(a, b){ let n = 0; a.forEach(w => { if(b.has(w)) n++; }); const o = storyOverlap(a, b); return o >= 0.8 || (o >= 0.6 && n >= 4); }
+function storyModeWarnings(outline){
+  const warn = [], ok = [], mode = jobStoryMode();
+  const rows = (outline || []).filter(r => r.kind !== 'outro'), N = rows.length;
+  if(!mode || N < 5) return { warn, ok };
+  const M = STORY_MODES[mode], a = storyArch(), P = x => `Story mode — ${x}`;
+  if(!a || !(a.sequences || []).length){ return { warn: [P(`no architecture: the plan has no "storyArchitecture" with sequences for ${M.label}. Add the question, promise, sequences (${M.functions.map(f => f[0]).join(', ')}) and give every row "sequence", "change" and "reveal".`)], ok }; }
+  const list = rs => rs.slice(0, 14).map(r => r.row).join(', ') + (rs.length > 14 ? '…' : '');
+  const pct = n => Math.round(n / N * 100), pos = n => rows.findIndex(r => r.row === +n) + 1, real = n => pos(n) > 0;
+  const md = a.modeData || {}, arr = x => (Array.isArray(x) ? x : []).filter(y => y && typeof y === 'object');
+  // Architecture and allocation
+  if(!a.question) warn.push(P('unanswered: no central story question is stated.'));
+  if(!a.payoff) warn.push(P('unanswered: the plan does not say how the ending answers the central question.'));
+  if(!a.progression) warn.push(P('weak progression: the plan does not say what changes from start to end.'));
+  const fnOf = r => (storySequenceOf(r, a) || {}).function || '';
+  const loose = rows.filter(r => !storySequenceOf(r, a));
+  if(loose.length > N * 0.1) warn.push(P(`rows without a sequence: ${loose.length} of ${N} rows belong to no sequence (rows ${list(loose)}). Every row serves one sequence.`));
+  const first = {}, count = {};
+  rows.forEach((r, i) => { const f = fnOf(r); if(f){ if(!(f in first)) first[f] = i + 1; count[f] = (count[f] || 0) + 1; } });
+  // In a short plan two functions may share a sequence, so only the load-bearing ones are required.
+  const core = { cinematic: ['hook', 'discovery', 'conflict', 'crisis', 'resolution'], survival: ['hook', 'conditions', 'adaptation', 'breaking-point', 'verdict'], mystery: ['mystery', 'evidence', 'contradiction', 'revelation', 'payoff'] }[mode];
+  const required = N >= 20 ? M.functions.map(f => f[0]) : core;
+  const missing = loose.length > N * 0.5 ? [] : required.filter(f => !(f in first));
+  if(missing.length) warn.push(P(`missing part: no rows for ${missing.map(f => `"${f}" (${M.functions.find(x => x[0] === f)[2]})`).join(', ')}.`));
+  const order = M.functions.map(f => f[0]).filter(f => f in first);
+  for(let i = 1; i < order.length; i++) if(first[order[i]] < first[order[i - 1]]){ warn.push(P(`order: "${order[i]}" starts at row ${rows[first[order[i]] - 1].row}, before "${order[i - 1]}" (row ${rows[first[order[i - 1]] - 1].row}). The build-up loses its logic.`)); break; }
+  const lastF = M.functions[6][0];
+  if(count[lastF] > Math.max(4, Math.ceil(N * 0.18))) warn.push(P(`ending drags: "${lastF}" takes ${count[lastF]} of ${N} rows. Land the payoff and stop; give the rest to the build-up.`));
+  const lastRow = rows[N - 1], lastFn = fnOf(lastRow);
+  if(lastFn && lastFn !== lastF && lastF in first) warn.push(P(`ending drags: the story goes on after its payoff (row ${lastRow.row} belongs to "${lastFn}").`));
+  const bySeq = {}; rows.forEach(r => { const s = storySequenceOf(r, a); if(s) (bySeq[s.id] = bySeq[s.id] || []).push(r); });
+  if(N >= 15) a.sequences.filter(s => (bySeq[s.id] || []).length > N * 0.4).forEach(s => warn.push(P(`weak progression: sequence "${s.name}" holds ${bySeq[s.id].length} of ${N} rows. Split it into sequences that each end with a real change.`)));
+  // Narrative experience: what changes, not where it happens
+  const EMPTY = /^\s*(?:none|nothing(?: changes)?|no change|same|n\/?a|-|—)?\s*\.?$/i;
+  const still = rows.filter(r => !r.breather && EMPTY.test(String(r.change || '')));
+  if(still.length > Math.max(1, N * 0.1)) warn.push(P(`no change: ${still.length} of ${N} rows do not say what is different after them (rows ${list(still)}). Give each a real change, or merge it into its neighbour.`));
+  const same = [];
+  const cw = rows.map(r => storyWords(r.change)), rw = rows.map(r => /^\s*withheld/i.test(r.reveal || '') ? new Set() : storyWords(r.reveal));
+  for(let i = 0; i < N; i++) for(let j = i + 1; j < N; j++){
+    const c = sameStoryNote(cw[i], cw[j]), v = sameStoryNote(rw[i], rw[j]);
+    if(c || v) same.push(`${rows[i].row}/${rows[j].row}${v ? ' (same discovery)' : ''}`);
+  }
+  if(same.length) warn.push(P(`repeats: ${same.length} pair(s) of rows are the same narrative experience, wherever they happen (${same.slice(0, 6).join(', ')}${same.length > 6 ? '…' : ''}). Keep the stronger one or let the second one change something new.`));
+
+  // Shared checks
+  const unlinked = a.sequences.slice(0, -1).filter(q => !q.leadsTo);
+  if(a.sequences.some(q => q.leadsTo) && unlinked.length > a.sequences.length / 3) warn.push(P(`weak transitions: ${unlinked.length} sequence(s) do not say why the next one must follow (${unlinked.slice(0, 4).map(q => q.name).join(', ')}).`));
+  const cast = ((job.styleBlock && job.styleBlock.characters) || []).filter(c => c && c.name && !/^you$/i.test(String(c.name).trim()));
+  if(N >= 10 && cast.length > 1){
+    const text = rows.map(r => `${r.summary} ${r.purpose}`).join(' ').toLowerCase() + ' ' + String((getSpine() || {}).protagonist || '').toLowerCase();
+    const idle = cast.filter(c => !String(c.name).toLowerCase().split(/\s+/).some(w => w.length > 2 && text.includes(w)));
+    if(idle.length) warn.push(P(`unused characters: ${idle.map(c => c.name).join(', ')} never appear in the plan. Give them a job in the story or leave them out.`));
+  }
+  // The secret, the revelation and a danger-line answer are one truth told once.
+  const spots = [['the Story Doctor secret', job.retentionMode && (getRetentionMap() || {}).revealRow], ['the danger-line answer', isWokeUpJob() && (dangerLine() || {}).answerRow], ['the revelation', mode === 'mystery' && (md.revelation || {}).row]].filter(x => +x[1] > 0);
+  if(spots.length > 1 && Math.max(...spots.map(x => +x[1])) - Math.min(...spots.map(x => +x[1])) > 3) warn.push(P(`two answers: ${spots.map(x => `${x[0]} is at row ${x[1]}`).join(', ')}. They are the same truth: reveal it once, in one place.`));
+
+  if(mode === 'cinematic'){
+    if(first.immersion && pct(first.immersion) > 20 && N >= 12) warn.push(P(`slow immersion: the viewer is only inside the world from row ${rows[first.immersion - 1].row} (${pct(first.immersion)}%).`));
+    if(first.conflict && pct(first.conflict) > 55) warn.push(P(`weak progression: the conflict starts only at ${pct(first.conflict)}% of the story.`));
+    const LECT = /\b(explains?|tells? you (?:about|that|how)|describes? how|teaches? you about|informs?)\b/i;
+    const disc = rows.filter(r => fnOf(r) === 'discovery'), lect = disc.filter(r => LECT.test(r.summary || ''));
+    if(disc.length >= 3 && lect.length > disc.length / 2) warn.push(P(`lecture: ${lect.length} of ${disc.length} discovery rows are someone explaining (rows ${list(lect)}). Let the protagonist find out by doing, failing or being caught.`));
+    if(!(md.crisisChoice && String(md.crisisChoice.choice || '').trim())) warn.push(P('weak crisis: the plan names no decision with a price for the crisis ("modeData.crisisChoice").'));
+    if(N >= 15 && !arr(md.relationships).length) warn.push(P('thin people: no relationship changes during the story ("modeData.relationships"). Let at least one person treat the protagonist differently at the end.'));
+  }
+  if(mode === 'survival'){
+    const T = arr(md.threats).filter(x => real(x.row)).sort((x, y) => x.row - y.row), need = N >= 20 ? 3 : 2;
+    if((Array.isArray(md.conditions) ? md.conditions : []).length < 2 || (first.conditions && pct(first.conditions) > 25)) warn.push(P('unclear conditions: say early what the place gives, what it takes and what the body can stand ("modeData.conditions", within the first quarter).'));
+    if(T.length < need) warn.push(P(`few threats: only ${T.length} threat(s) are planned (at least ${need} different kinds).`));
+    const typ = T.map(x => String(x.type || '').toLowerCase().trim());
+    const back = T.filter((x, i) => i && typ[i] && typ[i] === typ[i - 1]);
+    if(back.length) warn.push(P(`repeats: the same kind of threat comes twice in a row (${back.map(x => `${x.type}, row ${x.row}`).join('; ')}). Each threat creates a new problem.`));
+    if(T.length >= 3){
+      const sv = T.map(x => +x.severity || 0), half = Math.ceil(T.length / 2), avg = l => l.reduce((n, x) => n + x, 0) / Math.max(1, l.length);
+      if(sv.every(Boolean) && avg(sv.slice(half)) <= avg(sv.slice(0, half))) warn.push(P('flat escalation: the later threats are not more serious than the early ones.'));
+      const free = T.filter(x => !String(x.leaves || '').trim() || !String(x.response || '').trim());
+      if(free.length > T.length / 3) warn.push(P(`threats without consequence: rows ${free.map(x => x.row).join(', ')} do not say what the protagonist does or what is worse afterwards.`));
+    }
+    const D = arr(md.decisions).filter(x => real(x.row) && +x.feltAtRow > +x.row);
+    if(!D.length) warn.push(P('decisions do not matter: no early choice is felt later ("modeData.decisions" with "feltAtRow").'));
+    if(!(md.breakingPoint && String(md.breakingPoint.why || '').trim())) warn.push(P('weak crisis: the plan does not say why the strategies that worked are no longer enough ("modeData.breakingPoint").'));
+    const V = md.verdict || {};
+    if(!String(V.answer || '').trim() || !(Array.isArray(V.factors) && V.factors.length)) warn.push(P('unanswered: the final verdict must answer the survival question and name the deciding factors ("modeData.verdict").'));
+    else if(real(V.row) && pct(pos(V.row)) < 75) warn.push(P(`early answer: the verdict comes at row ${V.row} (${pct(pos(V.row))}%). Keep it for the end.`));
+  }
+  if(mode === 'mystery'){
+    const E = arr(md.evidence).filter(x => real(x.row)).sort((x, y) => x.row - y.row), need = N >= 20 ? 4 : 2;
+    if(E.length < need) warn.push(P(`few clues: only ${E.length} piece(s) of evidence are planned (at least ${need}).`));
+    else if(pct(pos(E[0].row)) > 25) warn.push(P(`late clues: the first evidence appears at row ${E[0].row} (${pct(pos(E[0].row))}%). Plant clues early.`));
+    const unused = E.filter(x => !(+x.usedRow > +x.row));
+    if(unused.length > E.length / 3) warn.push(P(`unused clues: evidence from rows ${unused.map(x => x.row).join(', ')} is never used later.`));
+    if(E.some(x => !/^(fact|theory|speculation)$/i.test(String(x.status || '').trim()))) warn.push(P('unclear evidence: mark every piece of evidence as "fact", "theory" or "speculation".'));
+    const inv = rows.filter(r => fnOf(r) === 'investigation'), dry = inv.filter(r => !String(r.reveal || '').trim());
+    if(inv.length >= 3 && dry.length > inv.length / 3) warn.push(P(`investigation stalls: rows ${list(dry)} bring no new information.`));
+    const C = md.contradiction || {}, R = md.revelation || {};
+    if(!real(C.row) || !String(C.breaks || C.evidence || '').trim()) warn.push(P('no contradiction: nothing breaks the first explanation ("modeData.contradiction").'));
+    if(!real(R.row) || !String(R.answer || '').trim()) warn.push(P('unanswered: the plan has no revelation with an answer ("modeData.revelation").'));
+    else {
+      if(pct(pos(R.row)) < 55) warn.push(P(`early answer: the revelation comes at row ${R.row} (${pct(pos(R.row))}%). Hold it back longer.`));
+      const base = (Array.isArray(R.supportedBy) ? R.supportedBy : []).filter(n => real(n) && +n < +R.row);
+      if(base.length < 2) warn.push(P('unearned revelation: it must rest on at least two clues shown in earlier rows ("supportedBy").'));
+      if(real(C.row) && +C.row >= +R.row) warn.push(P('order: the contradiction must come before the revelation.'));
+    }
+  }
+  if(!warn.length) ok.push(`${M.label}: the plan follows its architecture (${a.sequences.length} sequences).`);
+  return { warn, ok };
+}
+// Added to repair and story-editor requests that are sent anyway (no extra request).
+function storyModeRepairNote(){
+  const mode = jobStoryMode();
+  if(!mode) return '';
+  const M = STORY_MODES[mode];
+  return `STORYTELLING MODE of this plan: "${mode}" — ${M.label}. Never change the mode. Its functions in order: ${M.functions.map(f => `"${f[0]}" (${f[2]})`).join(' → ')}.
+${M.plan}
+Keep every row's "sequence", and write "change" (what is different after the row, max 14 words) and "reveal" for every row you touch. Return the whole "storyArchitecture" with row numbers matching the new outline. Judge rows by the narrative experience, not the place: same function + same obstacle or discovery = the same scene; a return to a place with changed circumstances is fine.\n\n`;
+}
+function storyModeEditorNote(){
+  const mode = jobStoryMode();
+  if(!mode) return '';
+  const q = { cinematic: 'is the viewer inside the experience at once; is the world discovered by living, not by explanation; is there a conflict that matters; does the protagonist really change; is the ending satisfying', survival: 'are the conditions clear; is each threat a different kind and worse than the last; does adaptation change the outcome; are the decisions realistic for this setting; are there invented exact numbers; does the ending answer the survival question', mystery: 'is there one clear central mystery; do clues come early; does each step of the investigation change what we think; is the contradiction meaningful and not confusing; is the revelation supported by shown clues; is theory ever told as fact' }[mode];
+  return `\nSTORYTELLING MODE CHECK (${STORY_MODES[mode].label}) — also judge: ${q}. Also: rows or sequences that repeat the same challenge, discovery or feeling; events that contradict each other; characters without a job; open questions neither answered nor left open on purpose. Leave strong parts exactly as they are. Report a real failure as "coherence" (structure, facts), "predictability" (repetition, flat escalation), "climax" or "ending".`;
+}
+
+// --- Stage 2: what the scene writer gets ------------------------------------
+function storyModeWriteRule(){
+  const mode = jobStoryMode();
+  if(!mode) return '';
+  return `\nSTORYTELLING MODE — ${STORY_MODES[mode].write}
+Now think like a director: for each row, first decide what is different at the end of the clip ("change"), then choose the one picture and the one line that make that change land. The clip starts before the change and ends just after it. Use "reveal" exactly: show what is revealed, keep "withheld" things out of picture and voice. Mode, sequence and function names are internal: never in narration, dialogue or pictures.
+Give every scene one extra field "continuityNotes": max 25 words, what the next clips must keep (injuries, dirt, clothing state, objects held or lost, who knows what, time passed).`;
+}
+function storyBatchNote(rows){
+  const mode = jobStoryMode(), a = storyArch();
+  if(!mode || !a || !rows || !rows.length) return '';
+  const outline = getOutline() || [], last = rows[rows.length - 1].row, md = a.modeData || {};
+  const out = [`Mode: ${STORY_MODES[mode].label} · Central question: ${a.question || '—'} · Promise to the viewer: ${a.promise || '—'}`, `Escalation: ${a.escalation || '—'} · Path of feelings: ${a.emotionalPath || '—'}`];
+  const seqs = [...new Set(rows.map(r => storySequenceOf(r, a)).filter(Boolean))];
+  const from = rows[0].row, cut = (t, n) => String(t || '').slice(0, n);
+  out.push(`Whole story: ${a.sequences.map(q => { const m = outline.filter(r => storySequenceOf(r, a) === q); return `${q.id} ${q.function}${m.length ? ` (${m[0].row}-${m[m.length - 1].row})` : ''}`; }).join(' → ')} · Ends with: ${a.payoff || '—'}`);
+  const known = outline.filter(r => r.row < from && r.reveal && !/^\s*withheld/i.test(r.reveal)).slice(-12);
+  if(known.length) out.push(`The viewer already knows (build on it, never discover it again): ${known.map(r => cut(r.reveal, 90)).join(' | ')}`);
+  const held = outline.filter(r => r.row < from && /^\s*withheld/i.test(r.reveal || '')).slice(-5).map(r => cut(String(r.reveal).replace(/^\s*withheld:?\s*/i, ''), 90));
+  const asked = (Array.isArray(job.treatment.questions) ? job.treatment.questions : []).filter(q => q && +q.raisedRow < from && !(+q.answeredRow < from)).slice(0, 5).map(q => cut(q.question, 90));
+  if(held.length + asked.length) out.push(`Still open for the viewer: ${held.concat(asked).join(' | ')}`);
+  const state = outline.filter(r => r.row < from && r.change).slice(-3).map(r => cut(r.change, 90));
+  if(state.length) out.push(`Situation right now: ${state.join('; ')}`);
+  seqs.forEach(s => {
+    const mine = outline.filter(r => storySequenceOf(r, a) === s), here = rows.filter(r => storySequenceOf(r, a) === s);
+    out.push(`Sequence ${s.id} "${s.name}" [${s.function}] rows ${mine[0].row}-${mine[mine.length - 1].row}, this batch ${here.map(r => r.row).join(', ')}: goal ${s.goal || '—'}; key events ${s.events || '—'}; protagonist ${s.character || '—'}; ends when ${s.change || '—'}; reveals ${s.reveals || '—'}; withholds ${s.withholds || '—'}; feeling ${s.emotion || '—'}; leads on because ${s.leadsTo || '—'}`);
+  });
+  const next = outline.find(r => r.row > last && r.kind !== 'outro'), ns = next && storySequenceOf(next, a);
+  if(ns && !seqs.includes(ns)) out.push(`The next sequence is "${ns.name}" [${ns.function}]: the last clip of this batch must make it necessary.`);
+  const key = mode === 'survival' ? md.verdict : mode === 'mystery' ? md.revelation : null;
+  if(key && String(key.answer || '').trim() && +key.row > 0) out.push(last < +key.row ? `Do NOT give away before row ${key.row}: ${key.answer}` : rows.some(r => r.row === +key.row) ? `Row ${key.row} delivers it (nothing before that row may hint it): ${key.answer}${Array.isArray(key.factors) && key.factors.length ? ` — because of ${key.factors.join(', ')}` : ''}` : `Already answered: ${key.answer}. Do not answer it again.`);
+  (Array.isArray(md.threats) ? md.threats : []).filter(x => x && rows.some(r => r.row === +x.row)).forEach(x => out.push(`Row ${x.row} threat (${x.type || '—'}): ${x.problem || ''}; response: ${x.response || '—'}; leaves: ${x.leaves || '—'}`));
+  (Array.isArray(md.evidence) ? md.evidence : []).filter(x => x && rows.some(r => r.row === +x.row)).forEach(x => out.push(`Row ${x.row} shows evidence (${x.status || 'status unknown'}): ${x.what || ''}`));
+  const keep = (job.scenes || []).filter(s => +s.outlineRow < rows[0].row && String(s.continuityNotes || '').trim()).slice(-3);
+  if(keep.length) out.push(`Continuity to keep: ${keep.map(s => `clip ${s.sceneNumber}: ${s.continuityNotes}`).join(' | ')}`);
+  return `\nSTORY ARCHITECTURE — approved in Stage 1; every clip serves its sequence:\n${out.map(x => '- ' + x).join('\n')}\n`;
+}
+function storyRowNote(r){
+  if(!jobStoryMode()) return '';
+  const s = storySequenceOf(r);
+  return `${s ? ` {sequence: ${s.id} ${s.function}}` : ''}${r.change ? ` {change: ${r.change}}` : ''}${r.reveal ? ` {reveal: ${r.reveal}}` : ''}`;
+}
+// The plan's facts for one clip, stamped by code so they always match the plan.
+function stampStoryMeta(scene){
+  const mode = jobStoryMode();
+  if(!mode || !scene) return;
+  const r = (getOutline() || []).find(x => +x.row === +scene.outlineRow), s = r && storySequenceOf(r);
+  if(!r || r.kind === 'outro') return;
+  scene.storyMeta = { storyMode: mode, sequenceName: s ? s.name : '', narrativeFunction: s ? s.function : '', scenePurpose: r.purpose || '', characterChange: r.change || '', emotionalBeat: r.emotion || (s && s.emotion) || '', informationReveal: r.reveal || '' };
+  if(scene.continuityNotes != null) scene.continuityNotes = String(scene.continuityNotes).trim().slice(0, 240);
+  // A structure label must never be read aloud.
+  const names = STORY_MODE_KEYS.flatMap(k => STORY_MODES[k].functions.map(f => f[1])).concat(s ? [s.name] : []).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const label = new RegExp(`^\\s*(?:\\[[^\\]]{1,40}\\]\\s*|(?:${names.join('|')}|(?:sequence|act|part|scene)\\s*\\w{1,4})\\s*[:—]\\s*)`, 'i');
+  if(scene.narrationLine){
+    let clean = String(scene.narrationLine).trim();
+    for(let k = 0; k < 3 && label.test(clean); k++) clean = clean.replace(label, '').trim();
+    if(clean !== scene.narrationLine && clean.split(/\s+/).length >= 4) scene.narrationLine = clean.charAt(0).toUpperCase() + clean.slice(1);
+  }
+}
+// Clips that describe the same surroundings again (cast and style wording is ignored).
+function repeatedSettingClips(){
+  if(!jobStoryMode()) return [];
+  const sc = ((job && job.scenes) || []).filter(s => !/outro/i.test(s.beat || ''));
+  const skip = storyWords(`${(job.styleBlock && job.styleBlock.description) || ''} ${((job.styleBlock && job.styleBlock.characters) || []).map(c => `${c.name} ${c.description || ''} ${c.faceSignature || ''} ${c.visualTag || ''}`).join(' ')} ${jobSettingText()} camera shot lens light frame foreground background cinematic close wide medium focus`);
+  const w = sc.map(s => new Set([...storyWords(s.imagePrompt)].filter(x => !skip.has(x))));
+  const out = [];
+  sc.forEach((s, i) => { for(let j = Math.max(0, i - 15); j < i; j++) if(w[i].size >= 8 && storyOverlap(w[i], w[j]) >= 0.6){ out.push({ clip: s.sceneNumber, like: sc[j].sceneNumber }); break; } });
+  return out;
+}
+
+// --- Display -----------------------------------------------------------------
+function renderStoryModeCard(){
+  const mode = jobStoryMode();
+  if(!mode) return '';
+  const s = job.treatment.storyMode, a = storyArch(), rows = getOutline() || [];
+  const by = s.by === 'user' ? 'your choice' : s.by === 'auto' ? 'chosen by AI' : 'chosen by the app';
+  const item = (k, v) => v ? `<div class="treatment-item"><b>${k}</b><span>${escHtml(v)}</span></div>` : '';
+  return `<div class="spine-card" style="margin:0 0 14px;padding-top:0;border-top:none;">
+    <div class="spine-head">${escHtml(STORY_MODES[mode].label)} <span class="acc-sub">${by}</span></div>
+    ${s.reason ? `<div class="treatment-item" style="margin-bottom:10px;"><b>Why this mode</b><span>${escHtml(s.reason)}</span></div>` : ''}
+    ${a ? `<div class="treatment-grid">${item('Central question', a.question)}${item('Promise', a.promise)}${item('Opening hook', a.hook)}${item('Progression', a.progression)}${item('Escalation', a.escalation)}${item('Feelings', a.emotionalPath)}${item('Payoff', a.payoff)}</div>
+    ${(a.sequences || []).length ? `<div class="spine-tps">${a.sequences.map(q => { const r = rows.filter(x => storySequenceOf(x, a) === q); const f = STORY_MODES[mode].functions.find(x => x[0] === q.function); return `<div class="spine-tp"><span class="tp-row">${r.length ? `row ${r[0].row}${r.length > 1 ? `–${r[r.length - 1].row}` : ''}` : 'no rows'}</span><span class="tp-name">${escHtml(f ? f[1] : '—')}</span><span class="tp-ev">${escHtml(q.name)}${q.change ? ` <em>(${escHtml(q.change)})</em>` : ''}</span></div>`; }).join('')}</div>` : ''}` : ''}
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
 // RETELLING ANGLE: "What If You Woke Up" — a dedicated story ARCHITECTURE,
 // not just a voice. Selected by an angle that starts with / contains
 // "what if you woke up". Everything else in the angle ("in Ancient Rome",
@@ -2130,8 +2601,11 @@ function wokeUpNotesLine(t){
 const WOKEUP_MORAL_RE = /\b(lesson|you(?:'ve| have)? learn(?:ed|t) that|taught you that|the truth is|remember that|never forget|always remember|sometimes (?:the best|all you need|you have to|it takes)|when you (?:enter|arrive|find yourself|stop|start|let go|slow down|open your)|(?:becomes?|gets?|is|feels?) (?:easier|harder|simpler|lighter|kinder|less (?:frightening|strange|scary))(?: to (?:face|bear|understand))? when|stop assuming|start paying attention|the more you|it(?:'s| is) (?:better|wiser) to|the key is|what matters most|that'?s (?:what|how) (?:life|it) (?:is|works)|in the end,? (?:it|we|you|life)|life (?:is|teaches)|we all|all of us need|true (?:wealth|strength|meaning|home))\b/i;
 function wokeUpMoralClips(){
   const sc = (job && job.scenes) || [];
-  const from = Math.floor(sc.length * 0.8);
-  return sc.filter((s, i) => (i >= from || /outro/i.test(s.beat || '')) && WOKEUP_MORAL_RE.test(String(s.narrationLine || s.dialogue || ''))).map(s => s.sceneNumber);
+  // "Near the end" is measured on the plan, not on the clips written so far. In survival and mystery
+  // stories the closing answer IS the payoff, so those lines are left alone.
+  const total = Math.max(sc.length, ((getOutline() || []).filter(r => r.kind !== 'outro')).length);
+  const answer = s => /^(survival|mystery)$/.test(jobStoryMode()) && /^(verdict|revelation|consequence|payoff)$/.test((s.storyMeta || {}).narrativeFunction || '');
+  return sc.filter((s, i) => ((+s.outlineRow || i + 1) > total * 0.8 || /outro/i.test(s.beat || '')) && !answer(s) && WOKEUP_MORAL_RE.test(String(s.narrationLine || s.dialogue || ''))).map(s => s.sceneNumber);
 }
 const MODERN_CLOTHING_RE = /\b(t-?shirts?|tee shirts?|jeans|denim|hoodies?|sweatshirts?|sweatpants|sneakers|trainers|baseball caps?|sunglasses|wrist ?watch(?:es)?|smart ?phones?|cell ?phones?|mobile phones?|backpacks?|zip(?:per|pered)?s?|polo shirts?|tank tops?|cargo (?:pants|shorts)|hi-?vis|high-visibility|plastic bags?|headphones|earbuds|leggings|puffer)\b/i;
 // Modern garments in a clip's prompts, leaving out the ones "You" are planned to arrive in.
@@ -2153,6 +2627,8 @@ async function fixPeriodClothing(sceneNumber){
   const keepYou = yo && yo.phase === 'arrival' ? ` The main character is a newcomer who correctly wears ${yo.text} — leave that outfit exactly as it is.` : '';
   return rewriteClipLines(sceneNumber, `Some people in this clip are described in modern clothing or with modern items, which is wrong for ${p}. Replace every modern garment and item on background people with authentic clothing of ${p} (name the garments, e.g. tunics, cloaks, headwraps, robes, sandals), and make every crowd description say what the crowd wears in period terms. Keep a modern object only if the story deliberately features it (something a time traveller brought).${keepYou} Do not change the action, the characters, the camera or the dialogue.`, null, ['imagePrompt', 'videoAudioPrompt']);
 }
+// The story is told to "you": the protagonist has no name.
+function isYouStory(){ return isWokeUpJob() || ((job && job.styleBlock && job.styleBlock.characters) || []).some(c => /^you$/i.test(String((c && c.name) || '').trim())); }
 function isWokeUpJob(){ return !!job && isWokeUpAngle(job.currentTopic || ''); }
 
 // --- Stranger arc: visible fear + locals who react to a stranger -------------
@@ -2183,6 +2659,9 @@ function youNameIn(scene){ return ((scene && scene.charactersInScene) || []).fin
 // What "You" wear in this row: the arrival clothes until the outfit change, then the local ones.
 function youOutfitForRow(rowNo){
   const a = strangerArc();
+  // Other stories with a person from today in another time: their own clothes all the way through.
+  const visitor = !isWokeUpJob() && storyArch() && storyArch().visitorOutfit;
+  if(visitor && +rowNo > 0) return { phase: 'arrival', text: String(visitor).replace(/[\s.]+$/, '') };
   if(!isWokeUpJob() || !a || !String(a.arrivalOutfit || '').trim() || !(+rowNo > 0)) return null;
   const marked = (getOutline() || []).find(r => /\boutfit change\b/i.test(String(r.purpose || '')));
   const change = marked ? marked.row : (+a.changeRow > 1 ? +a.changeRow : Infinity);
@@ -2367,6 +2846,9 @@ function filmLookLine(scene, forVideo){
   const row = wokeUpSceneRow(scene) || {};
   const big = /\bset piece\b/i.test(String(row.purpose || ''));
   const warm = act < 8 && LIGHT_MODE_RE.test(row.mode || '');
+  const thing = isObjectScene(scene);
+  if(thing) return forVideo ? 'Film feel: one continuous insert shot with no cuts, one small real movement, end on a brief held moment.'
+    : `Cinematography: widescreen feature-film insert shot, one clear focal point, ${act <= 3 ? 'hard contrast and deep shadow' : 'soft directional light'}, rich texture.`;
   if(forVideo) return `Film feel: one continuous shot with no cuts, ${act <= 3 && !warm ? 'tense and restless, natural weight in every movement' : act >= 9 ? 'calm and unhurried' : 'natural weight and pace in every movement'}; small real motion in the background${big ? ', epic scale' : ''}; end on a brief held moment.`;
   // The drawn styles ban lens blur and volumetric light, so they get painted equivalents.
   const drawn = /^2(?:\.5)?D$/.test(String(job.characterStyle || ''));
@@ -2539,7 +3021,8 @@ function wokeUpBalanceWarnings(outline, roster, expMap){
   const locKey = l => String(l || '').toLowerCase().replace(/^(the|a|an)\s+/, '').replace(/[,·(].*$/, '').trim();
   const lc = {};
   rows.forEach(r => { const k = locKey(r.location); if(k) (lc[k] = lc[k] || []).push(r.row); });
-  Object.keys(lc).filter(k => lc[k].length > Math.max(8, Math.ceil(N * 0.3))).forEach(k => warn.push(`World balance — narrow world: "${k}" is the location of ${lc[k].length} of ${N} rows. Revisit places only when it adds something new.`));
+  const changing = jobStoryMode() && rows.filter(r => String(r.change || '').trim()).length >= N * 0.9;
+  Object.keys(lc).filter(k => lc[k].length > Math.max(8, Math.ceil(N * (changing ? 0.42 : 0.3)))).forEach(k => warn.push(`World balance — narrow world: "${k}" is the location of ${lc[k].length} of ${N} rows. Revisit places only when it adds something new.`));
   // 5) Repeats further apart than the neighbour check sees.
   const sig = t => new Set(String(t || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 3 && !WOKEUP_STOP.has(w)));
   const reps = [];
@@ -2734,6 +3217,8 @@ function wokeUpBalanceWarnings(outline, roster, expMap){
     if(missing.length) warn.push(`World balance — missing act${missing.length > 1 ? 's' : ''} ${missing.join(', ')} of the What If You Woke Up structure. Add ${missing.length > 1 ? 'them' : 'it'} (wake-up hook, first reality check, unexpected revelation, final experience, memorable ending) without dropping the others.`);
   }
   // 22) You are frightened, and the locals react to a stranger.
+  // A survival or mystery story is held together by one danger or one question, so these two limits don't apply.
+  if(/^(survival|mystery)$/.test(jobStoryMode())) for(let k = warn.length - 1; k >= 0; k--) if(/^World balance — (?:one thing dominates|secondary storyline)/.test(warn[k])) warn.splice(k, 1);
   // 23) A threat that gets worse, and twists.
   const dg = dangerLineWarnings(rows);
   warn.push(...dg);
@@ -2757,9 +3242,9 @@ function isHowToJob(){ return !!job && isHowToAngle(job.currentTopic || ''); }
 function howToAngleLine(topic){
   return `Retelling angle — THE FORMAT OF THIS VIDEO (not a minor twist): "${topic}". Apply the HOW TO DO EVERYTHING — CHRONICLE ARCHITECTURE rule in full. The subject is what the angle names (e.g. "How the Suez Canal was built"); any source material above is research notes / a reference script to build it from.`;
 }
-const HOWTO_REPAIR_NOTE = `This is a "HOW TO DO EVERYTHING" chronicle: a third-person history of how humanity finally achieved one hard thing — a cold-open failure montage, the first attempt, one chapter per era (motive → method → peak → fatal flaw → ironic collapse), the plan killed by a false belief, the underdog's final attempt (mockery, crisis, all-is-lost, breakthrough, triumph), the ironic aftermath up to today, and an open question about the future. When repairing: keep every row's "Part N —" label, its "era" (exact time and place) and the chronological order; real historical names, dates and places stay real (never rename them); keep each era to its own people, clothing and tools.\n\n`;
+const HOWTO_REPAIR_NOTE = `This is a "HOW TO DO EVERYTHING" chronicle: a third-person history of how humanity finally achieved one hard thing — a cold-open failure montage, the first attempt, one chapter per era (motive → method → peak → fatal flaw → ironic collapse), the plan killed by a false belief, the underdog's final attempt (mockery, crisis, all-is-lost, breakthrough, triumph), the ironic aftermath up to today, and an open question about the future. When repairing: keep every row's "Part N —" label, its "era" (exact time and place) and the chronological order; real historical names, dates and places stay real (never rename them); keep each era to its own people, clothing and tools; keep each row's "visual" and the balance of character pictures against details, documents, maps and diagrams.\n\n`;
 function howToRule(force){
-  if(!force && detectNarrativeVoice(document.getElementById('topic').value) !== 'howto') return '';
+  if(!force && detectNarrativeVoice(activeTopic()) !== 'howto') return '';
   return `\nHOW TO DO EVERYTHING — CHRONICLE ARCHITECTURE (HARD CONSTRAINT — this retelling angle IS the format of the video; where it conflicts with SOURCE-CONTENT RULE, TOPIC VS SOURCE PRIORITY RULE, ORIGINAL RETELLING, STORY SETTING, STORY DOCTOR or the opening-batch hook wording, THIS rule wins):
 CONCEPT: tell how humanity finally pulled off ONE hard thing — built it, crossed it, cured it, discovered it — through every attempt across the centuries, told as a gripping true story by a third-person narrator. Not a documentary lecture, not a list of facts: people with motives, clever ideas, brutal costs, ironic failures and one final breakthrough.
 RESEARCH FIRST: add "worldNotes" to the treatment object — 12-20 short, accurate facts: every real attempt in order (who, when, where, why, how, what stopped it), the natural obstacle that defeats people again and again, the tools and workforce of each era, the human cost, the false beliefs, the final method and its key date, the aftermath, and the situation today. Real names, places, dates and numbers stay REAL — ORIGINAL RETELLING's renaming does not apply to real historical people, places or events; invent only unnamed workers and onlookers. Never invent facts for drama; when something is legend or disputed, the narration says so ("legend says…", "historians still argue…").
@@ -2775,7 +3260,7 @@ THE STRUCTURE — follow it in this order whatever the topic; the eras, people a
 Label every outline row: begin its "purpose" with its part, e.g. "Part 3 — the Roman chapter: …".
 STORY SPINE MAPPING (when STORY SPINE & ARC applies): protagonist = humanity's quest, carried in the end by the final hero; want = the achievement; flaw = ego, superstition, short-sightedness; outerConflict = the natural obstacle and the limits of each era; inciting incident = the first attempt; point of no return = the false belief / the final hero's commitment; midpoint = the era that comes closest before collapsing; dark moment = Part 5's all-is-lost; climax = the breakthrough; takeaway = the open question's theme. The STORY DOCTOR "secret" is HOW the final breakthrough really happened — the cold open may name what finally worked, but not how it was won.
 RETENTION: each chapter ends on a natural bridge into the next (the obstacle returning, money running out, a new rival appearing); alternate grand scale with human detail; turn numbers into pictures; let dry humour land on human ego, never on the suffering of the workers.
-VISUALS: every scene shows its exact era — architecture, technology, tools, costumes and hairstyles of that time and place, for the main characters AND every worker and onlooker — so the eras are easy to tell apart. Mix establishing shots of the place and the natural obstacle, crowds at work with that era's tools, close-ups of the ruler or hero, of hands, tools and machines, and simple illustrated map shots when the route or scale matters.`;
+VISUALS: every scene shows its exact era — architecture, technology, tools, costumes and hairstyles of that time and place, for the main characters AND every worker and onlooker — so the eras are easy to tell apart. Mix establishing shots of the place and the natural obstacle, crowds at work with that era's tools, close-ups of the ruler or hero, of hands, tools and machines, and simple illustrated map shots when the route or scale matters. EXPLAIN WITH PICTURES: every era chapter has at least one row that shows HOW it was done (a "diagram" or "detail" of the tool or method) and one that shows the evidence, order, plan or route (a "document" or "map"). The ruler or hero appears for decisions, conflict and emotion — not as the picture for every fact.`;
 }
 // Light structural checks for a How To Do Everything plan (inside the plan hygiene check).
 function howToChronicleWarnings(outline){
@@ -2801,12 +3286,12 @@ function howToChronicleWarnings(outline){
   return { warn, ok };
 }
 function wokeUpRule(force){
-  if(!force && detectNarrativeVoice(document.getElementById('topic').value) !== 'wokeup') return '';
+  if(!force && detectNarrativeVoice(activeTopic()) !== 'wokeup') return '';
   return `\nWHAT IF YOU WOKE UP — STORY ARCHITECTURE (HARD CONSTRAINT — this retelling angle IS the format of the video; where it conflicts with SOURCE-CONTENT RULE, TOPIC VS SOURCE PRIORITY RULE, ORIGINAL RETELLING, STORY SETTING or the opening-batch hook wording, THIS rule wins):
 CONCEPT: the viewer is placed inside another time, place, civilization or world and lives it as if THEY personally woke up there. It must feel like living a journey, never like watching a history documentary.
 WORLD: the time and place are the ones the retelling angle names (e.g. "...in Ancient Rome", "...20,000 years ago"); if it names none, take them from the source material, then from the chosen story setting. Write them into treatment.setting. If the chosen story setting clashes with the world the angle names, the angle's world wins. Real places, peoples, periods and well-known landmarks KEEP their real names (Rome stays Rome, the Nile stays the Nile) — the renaming in ORIGINAL RETELLING (a) applies only to the ordinary people you invent; never turn real famous historical figures into speaking characters.
 RESEARCH FIRST: before writing beats, add "worldNotes" to the treatment object — an array of 12-20 short, specific, accurate facts this story will be built from: time period; geography; climate and environment; daily life and routines; technology and tools; food and water; housing; clothing; work; money or trade; social structure and laws; customs and beliefs; realistic dangers and hardships; one or two common modern misconceptions; and surprising true details that can become story moments. treatment.sourceBeats are then built FROM these notes as lived experiences — never as a list of facts. Never invent historical facts to add drama. For speculative or prehistoric worlds (e.g. the dinosaur age), stay with scientific evidence, and let the narration mark what is known versus what is a plausible guess ("scientists think…", "you can only imagine…"); note this in worldNotes too.
-PROTAGONIST — "YOU" — PERSPECTIVE LOCK (overrides ORIGINAL RETELLING (a), STORY SETTING's naming, the character "name" schema note and any "hero's name" rule): put exactly one main character in styleBlock.characters whose "name" is exactly "You" (role: "the viewer — a present-day person who wakes up in this world"), with a full, fixed description, faceSignature and visualTag like any other character. You NEVER get a proper name (no "Sabina", no "Marcus") — not in the cast, outline, logline, sourceBeats, storySpine, retentionMap.heroIntro ("You — a present-day …, …") or thumbnail. You arrive in your OWN plain present-day clothes and look out of place until you get local ones (see STRANGER ARC); the face and hair never change. Write "description" with the ARRIVAL outfit, base "visualTag" on face, hair, age or build and NEVER on clothing (the clothes change during the day), and keep "description" and "faceSignature" free of any fixed mood (no "calm", "confident", "serene" or "gentle smile") so each scene can show its own emotion. You appear in most scenes with the face visible. Point of view: logline, sourceBeats, every outline "summary" and "purpose", and every "narrationLine" are written in second person, present tense ("You wake…", "you notice…") — never third person about the protagonist. Only "imagePrompt" and "videoAudioPrompt" describe You from outside, by position + visualTag (per IMAGE-TO-VIDEO CHARACTER REFERENCE RULE), because the video model must SEE a person — never with a name and never as "you". Narration is voiceover, never spoken by an on-screen character; dialogue scenes, if the speech mode allows them, are locals speaking to You or You speaking (locals never call You by a name).
+PROTAGONIST — "YOU" — PERSPECTIVE LOCK (overrides ORIGINAL RETELLING (a), STORY SETTING's naming, the character "name" schema note and any "hero's name" rule): put exactly one main character in styleBlock.characters whose "name" is exactly "You" (role: "the viewer — a present-day person who wakes up in this world"), with a full, fixed description, faceSignature and visualTag like any other character. You NEVER get a proper name (no "Sabina", no "Marcus") — not in the cast, outline, logline, sourceBeats, storySpine, retentionMap.heroIntro ("You — a present-day …, …") or thumbnail. You arrive in your OWN plain present-day clothes and look out of place until you get local ones (see STRANGER ARC); the face and hair never change. Write "description" with the ARRIVAL outfit, base "visualTag" on face, hair, age or build and NEVER on clothing (the clothes change during the day), and keep "description" and "faceSignature" free of any fixed mood (no "calm", "confident", "serene" or "gentle smile") so each scene can show its own emotion. When You are in a scene the face is visible; the other scenes show what You see, find, hold or fear (see VISUAL MIX). Point of view: logline, sourceBeats, every outline "summary" and "purpose", and every "narrationLine" are written in second person, present tense ("You wake…", "you notice…") — never third person about the protagonist. Only "imagePrompt" and "videoAudioPrompt" describe You from outside, by position + visualTag (per IMAGE-TO-VIDEO CHARACTER REFERENCE RULE), because the video model must SEE a person — never with a name and never as "you". Narration is voiceover, never spoken by an on-screen character; dialogue scenes, if the speech mode allows them, are locals speaking to You or You speaking (locals never call You by a name).
 STRANGER ARC — HARD CONSTRAINT, the emotional spine of this format: a real person who wakes up in another world is terrified, and the people there see a stranger. Both must be visible on screen; this wins over any rule that asks for calm, or that treats reactions as filler.
   Add "strangerArc" to the treatment object — { "arrivalOutfit": your own plain present-day clothes in one phrase (fabric + colour, no logos, no phone, no bag, no sunglasses, no watch), "localOutfit": the plain local clothing you later wear, in one phrase, "changeRow": the row where you first wear it (Act 4 or 5 — borrowed, traded or earned; mark that row's purpose "outfit change"), "whyStrange": array of 2-4 things about you that look wrong to people HERE (clothes, hair, speech, clean hands, not knowing a basic custom), "locals": true, or false only when no people live in this world (e.g. the dinosaur age), "suspicion": what these people would realistically take you for (runaway, spy, thief, foreigner, sick person, spirit…), from worldNotes }.
   (1) YOUR FEAR HAS STAGES, and it never switches off by itself: SHOCK — you jolt awake, nothing makes sense, your body reacts before you think (racing breath, shaking hands, scrambling back); DENIAL — you look for proof that it is a dream or a trick, and the proof fails; PANIC — you want to run, hide, or get home, and you do something clumsy because of it; WARY COPING — you copy people, keep your head down, still flinch; FIRST TRUST — one person makes you feel slightly safer; BELONGING, WITH AN ACHE — you can manage here, and you still miss home. Acts 1-3 are shock, denial and panic; fear is still clearly there in Act 4 and returns at least twice later (a shout, nightfall, someone in authority). Never calm, amused or merely curious in the first minute. The worry is specific: how did I get here, does anyone know I'm gone, can I ever get back, what will they do to me?
@@ -2860,7 +3345,7 @@ MAKE IT GRIPPING — THE DANGER LINE: exploring the world is what you DO; danger
   NO LOOPS: never the same kind of moment twice (stare → stare, walk → walk, try → fail → try). When a situation returns, it returns worse, reversed, or with a price.
   WORRY NEEDS CARE: let the viewer see what you could lose — a person you begin to trust, one object from home, the way back. Relief is short, and something small in it is wrong.
 CONTINUITY BETWEEN EXPERIENCES: ACTION CONTINUITY ("pick up exactly where the previous scene ended") applies INSIDE an experience. Between experiences, bridge with a short, natural transition — following someone, a sound or smell that draws you, hunger, time passing, the light changing — so the video feels like one day/journey without chaining every scene to the same problem.
-STORY SPINE MAPPING (when STORY SPINE & ARC applies): protagonist = You; want = to make sense of this world and get through it; need = to understand and respect how these people live; flaw = your modern assumptions; outerConflict = the many realities of this world, met one at a time (not one villain or one broken thing); inciting incident = Act 3's first reality check; point of no return = the moment in Act 3/4 you accept you must learn this world's ways; midpoint = a turning discovery in Act 5; dark moment = the hardest situation of Act 5 or early Act 8; climax = Act 8's final experience; takeaway = the reflection of Acts 9-10. Each turning point should come from a DIFFERENT experience. The STORY DOCTOR "secret" is Act 7's revelation; its "plants" are earlier observations and assumptions that the revelation pays off — not plot devices you must fix.
+STORY SPINE MAPPING (when STORY SPINE & ARC applies): protagonist = You; want = to make sense of this world and get through it; need = to understand and respect how these people live; flaw = your modern assumptions; outerConflict = the many realities of this world, met one at a time, with the dangerLine's threat growing underneath; inciting incident = Act 3's first reality check; point of no return = the moment in Act 3/4 you accept you must learn this world's ways; midpoint = a turning discovery in Act 5; dark moment = the hardest situation of Act 5 or early Act 8; climax = Act 8's final experience; takeaway = the reflection of Acts 9-10. Each turning point should come from a DIFFERENT experience. The STORY DOCTOR "secret" is Act 7's revelation; its "plants" are earlier observations and assumptions that the revelation pays off — not plot devices you must fix.
 EVERY ROW EARNS ITS PLACE: each row must do at least one of these, named in its purpose ("Act 4 — does: discovery — new: …"): a new DISCOVERY; a CHANGE in your situation; CURIOSITY (raises or answers a question); personal PROGRESSION (you can now do or understand something you couldn't); a meaningful world DETAIL that matters later; human CONNECTION; a useful TRANSITION between experiences; or TEXTURE — a moment that simply makes the world feel alive: a routine, a smell, humour, an awkward or frustrating moment, a small exchange, a wordless reaction to something unexpected (about one row in five at most, never two in a row, and never as filler — it must still be specific and vivid). Observation is welcome, but a row that is ONLY you watching, seeing, noticing, looking or listening is sightseeing: make the observation cause something in the same row — a reaction, a decision, an attempt, a question, a mistake, a contrast with what you assumed — or merge it into a neighbouring row. Never two observation-only rows in a row, and at most about one row in six is mainly observation (sensory immersion in Act 2 included: let each sensory moment push you to act or realise something).
 EARNED, PLAUSIBLE PROGRESS: nothing important is handed to you. Every gain — money, food, work, shelter, help, an invitation, trust, access to a place, a system or an important person — comes after an attempt, a cost, a mistake or a setback, and its row's purpose says how: "earned: …". Strangers get only what a stranger here would plausibly get: public places, paid entry, the hardest and lowest work, small kindnesses. You reveal the world by living in it, not by special access — never manufacture a job, a meal invitation, a tour behind the scenes or a meeting with someone important just to show the viewer something. Keep successes few and small (about one per 6-8 rows) and keep small setbacks coming, even late in the story. Not every experience needs a gain at all — luck is allowed, and many things are simply lived through.
 LEARN BY LIVING, NOT BY LECTURE: you are not a reporter interviewing the locals. Discoveries come mostly from what happens to you — a mistake and its consequence, trying something unfamiliar, being corrected, overhearing people, following someone, joining an ordinary activity, helping or being helped, an accident, a comparison you make yourself, something seen now and understood later. You ask a question or someone explains something only when that would really happen — at most about one row in eight, never in back-to-back rows, never the ask → explanation → next place → ask pattern. Let the viewer understand through what is shown and felt; leave some things unexplained until a later moment makes them click.
@@ -2890,7 +3375,7 @@ STYLE: avoid textbook or Wikipedia writing, heavy exposition, repeated sentence 
 // what's said — including in silent/no-speech scenes, which voiceFlavor
 // never reaches at all.
 function visualRegisterRule(){
-  const narrativeVoice = detectNarrativeVoice(document.getElementById('topic').value);
+  const narrativeVoice = detectNarrativeVoice(activeTopic());
   const visualFlavor = {
     documentary: `Shoot every frame like real observational documentary footage: naturalistic, unstaged-feeling framing, handheld or fly-on-the-wall camera movement, available/natural light sources only, a muted, true-to-life color grade — avoid glossy, symmetrical, or fantastical staging.`,
     fable: `Give every frame a warm, storybook-illustration quality: soft, painterly light, a slightly timeless/folk quality to sets, wardrobe, and props, gentle vignetting — like a page from an illustrated fable, not a modern film still.`,
@@ -2950,6 +3435,12 @@ function styleLockRule(styleName, customText){
 }
 
 function settingLockRule(setting){
+  const wok = isWokeUpAngle(activeTopic());
+  const extra = (wok ? `\nEXCEPTION TO THE SETTING RULE: "You" come from today. Until the outfit change You wear your own present-day clothes and keep your own name-less, present-day identity; everyone and everything else follows the setting.` : '')
+    + (!setting && !wok ? `\nSEVERAL TIMES OR PLACES: when the story itself travels through different eras or places (a survival comparison, a chronicle), treatment.setting names the whole span and each row's "era" is the ONE setting of that row — no mixing inside a row.` : '');
+  return settingLockRuleBase(setting) + extra;
+}
+function settingLockRuleBase(setting){
   if(!setting){
     return `\nSTORY SETTING: No specific setting was chosen — infer ONE setting (culture, country, and historical era) from the source material, state it explicitly in treatment.setting, and then keep every environment, architecture, prop, costume, hairstyle, and character ethnicity consistent with that one culture and era for the whole video, with no anachronisms or cultural mixing.`;
   }
@@ -2970,7 +3461,7 @@ function baseSystemPrompt(){
 Think in these passes before writing scenes:
 1. SOURCE BEAT EXTRACTION (do this FIRST, before anything else): Read the source material and break it into an ordered list of concrete, specific moments or events — not summaries, not themes, actual things that happen or are shown, in the sequence they occur. Each entry should be concrete enough to picture as a single shot (e.g. "he pulls up the net and finds it empty for the third morning in a row," not "he struggles with fishing"). This list becomes treatment.sourceBeats. Every scene you write later must correspond to exactly one row of treatment.outline (see PLANNING & EXPANSION RULE below), and the outline is built from these beats, in order, plus — only where that rule allows — planned, faithful expansion material. Never write a scene that maps to neither a source beat nor a planned expansion row. If the source is thin or vague in places, infer the most plausible concrete beat consistent with everything else it says, but never invent an entire unrelated event just to fill space. This is the anchor that keeps every image and every line of narration tied to what the source actually depicts, rather than drifting into generic imagery or generic narration that merely relates to the general subject.
 2. TREATMENT: Decide the logline (one sentence, what happens and why it matters), the tone/mood, and the narrative arc across the clip (hook → build → payoff — what grabs attention first, what develops it, what lands it).
-3. HOOK & RETENTION: Before writing anything, decide what makes THIS story worth stopping to watch, and build the piece so every part earns the next few seconds of attention — like short-form video, not a slow broadcast intro. The very first scene must NOT open with quiet scene-setting, a character waking up, walking somewhere, or any throat-clearing moment before something happens — open already inside a concrete action, a visible problem, or a striking image pulled straight from treatment.sourceBeats, so a viewer who has watched zero seconds instantly wants to know what happens next. Through the Build beats, keep raising the specific question the Hook opened (what will happen, what will be found, how will this turn out) rather than letting any scene sit still or repeat information already shown — if a scene doesn't either escalate the situation or answer part of that question, cut or rewrite it. Land the Payoff beat on something that genuinely resolves what the Hook promised — a concrete turn, reveal, or final image/line the whole piece was pointing toward — never a scene that just trails off or restates the theme in general terms. This is about which real beats to lead with and how sharply to write them, not about inventing events outside sourceBeats.
+3. HOOK & RETENTION: Before writing anything, decide what makes THIS story worth stopping to watch, and build the piece so every part earns the next few seconds of attention — like short-form video, not a slow broadcast intro. The very first scene must NOT open with quiet scene-setting, ${isWokeUpAngle(activeTopic()) ? 'a CALM waking-up (this format opens on you jolting awake in shock)' : 'a character waking up'}, walking somewhere, or any throat-clearing moment before something happens — open already inside a concrete action, a visible problem, or a striking image pulled straight from treatment.sourceBeats, so a viewer who has watched zero seconds instantly wants to know what happens next. Through the Build beats, keep raising the specific question the Hook opened (what will happen, what will be found, how will this turn out) rather than letting any scene sit still or repeat information already shown — if a scene doesn't either escalate the situation or answer part of that question, cut or rewrite it. Land the Payoff beat on something that genuinely resolves what the Hook promised — a concrete turn, reveal, or final image/line the whole piece was pointing toward — never a scene that just trails off or restates the theme in general terms. This is about which real beats to lead with and how sharply to write them, not about inventing events outside sourceBeats.
 4. COVERAGE: Plan shot variety on purpose, but let the CHOICE be motivated by what the moment means, not just rotated for rhythm. A slow push-in suits a quiet revelation; a handheld wobble suits anxiety or urgency; dead stillness suits a character trying not to move or give something away; a slow pull-back can suit isolation or an ending. Shallow depth of field for intimacy or emotional isolation; deeper focus when the surrounding space itself matters to the story (a crowd, a reveal of place). Do not repeat the same shot size and camera movement back to back. Choose a lens feel for each shot (e.g. "35mm wide, slight distortion" vs "85mm compressed, shallow depth") that matches its emotional job, not just its position in a rotation.
 5. CONTINUITY — LOCK THE LOOK, NOT THE LOCATION: Lock the LOOK of the whole video — render style, character designs, color grade, lighting logic, and the story's culture/era — so every scene reads as the same production. Do NOT lock the whole video to one spot or one time of day: a real film moves through many places and times, and a long video stuck in one backdrop is boring. Each scene's specific location and time-of-day/weather come from its treatment.outline row. While consecutive scenes stay in the same location, keep that location's light and weather consistent and move through its different corners (steps, a doorway, a window, a back room) rather than repeating one backdrop; when the outline moves to a new location or a later time, open that scene with a clear establishing beat so the change reads as intentional, never as a continuity error.
 6. ACTION CONTINUITY: Treat the sequence as one unfolding event, not disconnected snapshots. Before writing each scene, look at exactly where the previous scene's action ended — the character's body position, what they're holding or touching, their emotional state, what they just said or reacted to — and start this scene's action as a direct continuation of that exact moment, not a fresh unrelated beat. Example of BROKEN continuity: scene 2 ends with her reaching for a door handle; scene 3 opens with her already sitting at a table across the room, with no bridge between them. Example of CONNECTED continuity: scene 2 ends with her reaching for the door handle; scene 3 opens with the door swinging open as she steps through it. Every scene transition should read like a hard cut within one continuous take, not a jump to a different moment in the story. Before finalizing this batch, check each scene against the one before it and rewrite the opening action if it doesn't visibly pick up where the last one left off.
@@ -2994,7 +3485,7 @@ Output ONLY raw JSON, no markdown fences, no preamble. Schema:
     "environment": string (the overall world of the story, described concretely — culture, era, region, kind of place, e.g. "a riverside market town in the Mekong Delta". Each scene's SPECIFIC location comes from its treatment.outline row, not from this field),
     "locations": array of strings (every distinct, specific location the video visits, each described concretely in one short phrase, e.g. "the cramped back room of the noodle stall, steam and tin pots" — per PLANNING & EXPANSION RULE),
     "sourceCapacitySeconds": number (your honest estimate of how many seconds of video the source ALONE supports at one 8-10 second scene per genuinely distinct moment, with no padding),
-    "outline": array of { "row": number, "beat": string, "kind": "source" | "expansion" | "outro", "sourceBeat": number or null, "location": string, "timeOfDay": string, "summary": string, "purpose": string } (the full scene plan for the WHOLE video, one row per scene, per PLANNING & EXPANSION RULE. "sourceBeat" is the 1-based index into sourceBeats, or null for expansion/outro rows. "summary" is one plain English sentence, max 18 words, saying what happens — no character descriptions. "purpose" says what the row does for the story, in a few words — one of: "intro: <who/what>", "incident", "stakes", "plant: <clue> → row N", "payoff: <clue>", "obstacle", "turn", "tension", "reveal", "confession", "relationship", "aftermath", "mirror", "outro"),
+    "outline": array of { "row": number, "beat": string, "kind": "source" | "expansion" | "outro", "sourceBeat": number or null, "location": string, "timeOfDay": string, "visual": string (what the picture shows — see VISUAL MIX), "summary": string, "purpose": string } (the full scene plan for the WHOLE video, one row per scene, per PLANNING & EXPANSION RULE. "sourceBeat" is the 1-based index into sourceBeats, or null for expansion/outro rows. "summary" is one plain English sentence, max 24 words, saying what happens — no character descriptions. "purpose" says what the row does for the story, in a few words — one of: "intro: <who/what>", "incident", "stakes", "plant: <clue> → row N", "payoff: <clue>", "obstacle", "turn", "tension", "reveal", "confession", "relationship", "aftermath", "mirror", "outro"),
     "timeOfDay": string (the time of day and weather/light condition the video OPENS in — e.g. "late afternoon, overcast, light rain"),
     "narratorVoice": string or null (only include if in narration-first mode — a short description of the narrator's consistent tone, e.g. "warm, unhurried, a little wistful")
   },
@@ -3130,6 +3621,11 @@ function normalizeOutline(raw){
     // What If You Woke Up: the experience this row belongs to (only when the planner sent one).
     ...(r.experience ? { experience: String(r.experience).trim().slice(0, 40) } : {}),
     ...(r.era ? { era: String(r.era).trim().slice(0, 80) } : {}),
+    ...(normVisual(r.visual) ? { visual: normVisual(r.visual) } : {}),
+    // Storytelling mode: the sequence, what changes, what is revealed or withheld.
+    ...(r.sequence ? { sequence: String(r.sequence).trim().slice(0, 80) } : {}),
+    ...(r.change ? { change: String(r.change).trim().slice(0, 200) } : {}),
+    ...(r.reveal ? { reveal: String(r.reveal).trim().slice(0, 240) } : {}),
     ...(r.mode ? { mode: String(r.mode).trim().toLowerCase().slice(0, 24) } : {}),
     // Phase 3 arc fields — only kept when the planner sent them.
     ...(Number.isFinite(+r.tension) && +r.tension >= 1 ? { tension: Math.max(1, Math.min(5, Math.round(+r.tension))) } : {}),
@@ -3213,7 +3709,23 @@ function isRetentionFormOn(){
   return !!(el && el.checked);
 }
 
-function retentionPlanRule(){
+// Story Doctor's retention method per storytelling mode. The retentionMap fields stay the
+// same (every later step reads them); what they MEAN follows the architecture.
+const RETENTION_BY_MODE = {
+  cinematic: `CINEMATIC IMMERSIVE: viewers stay for curiosity, immersion, discovery and feeling. mysteryA = the first question about this world or the protagonist's place in it, answered around the middle; mysteryB = the deeper question that answer opens (can I belong, whom can I trust, what will it cost); secret = the discovery that changes how the protagonist sees this world or a person, revealRow at about 55-88%; plants = details of the place and small human gestures that matter later; mirrorEnding = an early situation met again by a changed person.`,
+  survival: `SURVIVAL COUNTDOWN: viewers stay for rising danger, decisions and their price. mysteryA = "will the first plan keep them alive?", answered around the middle (it will not, or not for long); mysteryB = "what will decide it in the end?"; secret = the deciding factor, revealRow at the breaking point or the verdict (about 70-97%); plants = resources, choices and small injuries that decide something later; openLoopRows = rows that end on an unsolved survival problem. mirrorEnding is optional (null is fine).`,
+  mystery: `MYSTERY & REVELATION: viewers stay for the unanswered question, clue by clue. mysteryA = the first explanation, tested and broken around the middle; mysteryB = what the contradiction opens; secret = the revelation, revealRow at about 60-90%; plants = the evidence; openLoopRows = rows where a clue raises a new question. mirrorEnding is optional: the last image may instead return to the first clue with a new meaning.`
+};
+function retentionPlanRule(setting, topic){
+  const base = retentionPlanRuleBase();
+  if(!setting || !storyModeApplies(setting, topic || '')) return base;
+  const keys = setting === 'auto' ? STORY_MODE_KEYS : [setting];
+  return base + `\nSTORY DOCTOR FOLLOWS THE STORYTELLING MODE — this replaces points 2, 4, 7, 8 and 9 above wherever they differ. Do not press the "hidden secret" formula onto a story that works differently:
+${keys.map(k => RETENTION_BY_MODE[k]).join('\n')}
+${isWokeUpAngle(topic) ? 'Points 8, 13f and 13g do not apply: You are never named, and no lesson is ever stated. heroIntro only says who You are ("You — an office worker from today, alone in a street that should not exist").' : 'When the protagonist is "You", point 13g asks only for who You are, never for a name.'}
+One truth, one place: the secret, the mystery\'s revelation and any danger-line answer are the SAME answer in the SAME row (within 3 rows).`;
+}
+function retentionPlanRuleBase(){
   return `\nSTORY DOCTOR — RETENTION STRUCTURE (applies to sourceBeats and treatment.outline; it refines ORIGINAL RETELLING, HOOK & RETENTION and PLANNING & EXPANSION. You MAY reorder WHEN information is revealed, merge redundant beats, cut recaps, and add small visual clues — but never change the core events, the ending, or the moral):
 1. HOOK = A VISIBLE PUZZLE: row 1 shows a concrete action, choice, or object that looks wrong or strange and whose reason is hidden (a choice that seems foolish, an object that shouldn't be there, a reaction that doesn't fit). The viewer must be asking "why?" within the first 3 seconds.
 2. TWO-STAGE MYSTERY: Mystery A is the surface question (e.g. "is he a fool?"). Answer it around the middle (35-60% of rows) — and that answer must OPEN Mystery B, a deeper "then why?" or "how?", which is held until the reveal at 65-85% of rows. Never answer both at once.
@@ -3261,7 +3773,7 @@ function retentionBatchNote(rows){
   if(inBatch(m.mysteryAAnsweredRow)) lines.push(`Row ${m.mysteryAAnsweredRow} answers Mystery A ("${m.mysteryA}") — and that answer must open Mystery B ("${m.mysteryB}").`);
   if(inBatch(m.stakesRow)) lines.push(`Row ${m.stakesRow} raises the stakes: ${m.stakes}`);
   if(inBatch(m.incidentRow)) lines.push(`Row ${m.incidentRow} must show WHAT happened clearly — name the incident and the thing involved in the narration or dialogue.`);
-  if(inBatch(m.heroIntroRow)) lines.push(`Row ${m.heroIntroRow} INTRODUCES THE HERO — its narration must say their name, role and key trait in one line${m.heroIntro ? `: "${m.heroIntro}"` : ''}.`);
+  if(inBatch(m.heroIntroRow)) lines.push(`Row ${m.heroIntroRow} INTRODUCES THE HERO — its narration must ${isYouStory() ? 'make clear who "you" are (from today, what kind of person), without any name' : 'say their name, role and key trait in one line'}${m.heroIntro ? `: "${m.heroIntro}"` : ''}.`);
   if(inBatch(m.revealRow)) lines.push(`Row ${m.revealRow} is THE REVEAL — show before tell, reacting face first. The row before it must be the most suspenseful.`);
   (Array.isArray(m.plants) ? m.plants : []).forEach(p => {
     if(inBatch(p.plantRow)) lines.push(`Row ${p.plantRow} plants a clue (show it, nobody comments): ${p.clue}`);
@@ -3409,7 +3921,9 @@ function planHygieneWarnings(outline, roster){
   for(let i = 0; i < outline.length;){
     let j = i;
     while(j + 1 < outline.length && locKey(outline[j + 1].location) && locKey(outline[j + 1].location) === locKey(outline[i].location)) j++;
-    if(j - i + 1 > 4) longRuns.push(`rows ${outline[i].row}-${outline[j].row} (${j - i + 1} rows)`);
+    // Staying in a place is fine while every row there changes something.
+    const moves = j - i + 1 <= 7 && jobStoryMode() && outline.slice(i, j + 1).every(r => String(r.change || '').trim());
+    if(j - i + 1 > 4 && !moves) longRuns.push(`rows ${outline[i].row}-${outline[j].row} (${j - i + 1} rows)`);
     i = j + 1;
   }
   if(longRuns.length) warn.push(`Too long in one place: ${longRuns.join(', ')} — max 4 rows in a row; cut waiting rows or intercut with new information elsewhere.`);
@@ -3443,12 +3957,14 @@ function planHygieneWarnings(outline, roster){
     if(a.toLowerCase() === b.toLowerCase() || (a.length >= 3 && b.length >= 3 && (a.slice(0, 3).toLowerCase() === b.slice(0, 3).toLowerCase() || lev(a, b) <= 2))) alike.push(`${a} / ${b}`);
   }
   if(alike.length) warn.push(`Character names look alike: ${alike.join(', ')} — viewers will mix them up; rename one.`);
+  { const sm = storyModeWarnings(outline); warn.push(...sm.warn); ok.push(...sm.ok); }
+  { const vm = visualMixWarnings(outline); warn.push(...vm.warn); ok.push(...vm.ok); }
   if(isWokeUpJob()){ const wb = wokeUpBalanceWarnings(outline, roster, job.treatment && job.treatment.experienceMap); warn.push(...wb.warn); ok.push(...wb.ok); }
   if(isHowToJob()){ const hb = howToChronicleWarnings(outline); warn.push(...hb.warn); ok.push(...hb.ok); }
   return { warn, ok };
 }
 // High-impact problems cost more points.
-const PLAN_HIGH_RE = /World balance — (no suspense|calm wake-up|fear disappears|treated as normal|one thread dominates|one thing dominates|narrow world|mission drift|perspective|too convenient|lecture|guided tour|stated lesson|secondary storyline|loose end|ending too long|micro-events|concentration)|Story arc — CRITICAL|Open-loop gaps|Stalling|Too long in one place|too late|too early|never clearly introduced|No row shows the incident|no hero introduction|no planned use|look alike|filler|no story purpose|only mood|hint the secret|No reveal row|didn't return a retention map/i;
+const PLAN_HIGH_RE = /Story mode — (?:no architecture|missing part|unanswered|no change|repeats|early answer|no contradiction|two answers|unearned|flat escalation|few threats|few clues|ending drags)|Visual mix —|World balance — (no suspense|calm wake-up|fear disappears|treated as normal|one thread dominates|one thing dominates|narrow world|mission drift|perspective|too convenient|lecture|guided tour|stated lesson|secondary storyline|loose end|ending too long|micro-events|concentration)|Story arc — CRITICAL|Open-loop gaps|Stalling|Too long in one place|too late|too early|never clearly introduced|No row shows the incident|no hero introduction|no planned use|look alike|filler|no story purpose|only mood|hint the secret|No reveal row|didn't return a retention map/i;
 function scorePlanWarnings(warns){
   let score = 100;
   (warns || []).forEach(w => { score -= PLAN_HIGH_RE.test(w) ? 9 : isArcNote(w) ? 2 : 4; });
@@ -3458,7 +3974,7 @@ function scorePlanWarnings(warns){
 function auditPlanCandidate(cand){
   const saved = { t: job.treatment, chars: job.styleBlock && job.styleBlock.characters };
   try{
-    job.treatment = Object.assign({}, job.treatment || {}, { outline: cand.outline, retentionMap: cand.retentionMap }, cand.experienceMap ? { experienceMap: cand.experienceMap } : {}, cand.questions ? { questions: cand.questions } : {}, cand.needs ? { needs: cand.needs } : {}, cand.throughline ? { throughline: cand.throughline } : {}, cand.endingPlan ? { endingPlan: cand.endingPlan } : {}, cand.dangerLine ? { dangerLine: cand.dangerLine } : {});
+    job.treatment = Object.assign({}, job.treatment || {}, { outline: cand.outline, retentionMap: cand.retentionMap }, cand.experienceMap ? { experienceMap: cand.experienceMap } : {}, cand.questions ? { questions: cand.questions } : {}, cand.needs ? { needs: cand.needs } : {}, cand.throughline ? { throughline: cand.throughline } : {}, cand.endingPlan ? { endingPlan: cand.endingPlan } : {}, cand.dangerLine ? { dangerLine: cand.dangerLine } : {}, cand.storyArchitecture ? { storyArchitecture: cand.storyArchitecture } : {});
     if(job.styleBlock) job.styleBlock.characters = cand.characters;
     let warns = [];
     if(job.retentionMode && cand.retentionMap){
@@ -3478,6 +3994,96 @@ function auditPlanCandidate(cand){
     if(job.styleBlock) job.styleBlock.characters = saved.chars;
   }
 }
+// Plan: enough rows that show things, not people.
+function visualMixWarnings(outline){
+  const warn = [], ok = [];
+  const t = visualMixTarget((job && job.currentTopic) || '', jobStoryMode());
+  const rows = (outline || []).filter(r => r.kind !== 'outro'), N = rows.length;
+  if(!t || N < 8 || isDialogueOnlyJob()) return { warn, ok };
+  const tagged = rows.filter(r => r.visual).length;
+  // Plans made before this rule have no "visual" at all — their clips are checked instead.
+  if(!tagged) return { warn, ok };
+  const open = rows.filter(r => r.visual && r.visual !== 'character').length, obj = rows.filter(r => OBJECT_VISUALS.includes(r.visual)).length;
+  const needO = Math.ceil(N * t.open * 0.9), needB = Math.ceil(N * t.object * 0.9);
+  if(open < needO || obj < needB) warn.push(`Visual mix — only ${open} of ${N} rows show something other than a named character (aim for ${needO}) and ${obj} are a detail, document, map or diagram (aim for ${needB}). Change "visual" on rows whose sentence explains a fact, method, place or proof, and write what is shown into the summary.`);
+  let run = 0; const long = [];
+  rows.forEach(r => { run = (r.visual || 'character') === 'character' ? run + 1 : 0; if(run === t.run + 1) long.push(r.row); });
+  if(long.length > 1) warn.push(`Visual mix — more than ${t.run} character pictures in a row (up to rows ${long.join(', ')}). Break each run with a detail, document, map, diagram or place.`);
+  if(!warn.length) ok.push(`Visual mix: ${open} of ${N} rows show places, details, documents, maps or diagrams.`);
+  return { warn, ok };
+}
+// Clips that should become a picture of a thing: first the ones planned that way,
+// then voice-over clips in the middle of runs of character pictures.
+function characterHeavyClips(){
+  const t = visualMixTarget((job && job.currentTopic) || '', jobStoryMode());
+  const sc = ((job && job.scenes) || []).filter(s => !/outro/i.test(s.beat || '')), N = sc.length;
+  if(!t || !N) return [];
+  const can = s => sceneCast(s).length && !s.dialogue && s.narrationLine;
+  const pick = new Set(sc.filter(s => can(s) && ['place'].concat(OBJECT_VISUALS).includes(sceneVisual(s))));
+  if(N >= 8){
+    const need = () => Math.max(Math.ceil(N * t.open * 0.9) - sc.filter(s => !sceneCast(s).length || pick.has(s)).length, Math.ceil(N * t.object * 0.9) - sc.filter(s => isObjectScene(s) || pick.has(s)).length);
+    const special = s => { const r = ((job.treatment && job.treatment.outline) || []).find(x => +x.row === +s.outlineRow); return !!r && /\b(twist|set piece|outfit change|connect)\b/i.test(String(r.purpose || '')); };
+    const filled = s => !s || !sceneCast(s).length || pick.has(s);
+    const cand = sc.map((s, i) => ({ s, i })).filter(({ s, i }) => i > 0 && i < N - 1 && can(s) && !pick.has(s) && !special(s));
+    // Spread them: never next to another picture of a thing, evenly over the video.
+    const free = cand.filter(({ i }) => !filled(sc[i - 1]) && !filled(sc[i + 1])), k = Math.max(0, need());
+    const step = Math.max(1, free.length / Math.max(1, k));
+    for(let q = 0; q < free.length && need() > 0; q += step){ const { s, i } = free[Math.floor(q)]; if(!filled(sc[i - 1]) && !filled(sc[i + 1])) pick.add(s); }
+    free.forEach(({ s, i }) => { if(need() > 0 && !filled(s) && !filled(sc[i - 1]) && !filled(sc[i + 1])) pick.add(s); });
+  }
+  return sc.filter(s => pick.has(s)).map(s => s.sceneNumber);
+}
+// Rewrites one clip's pictures so they show the thing the voice-over talks about.
+async function makeDetailShot(sceneNumber, opts){
+  const o = opts || {};
+  const sc = (job.scenes || []).find(s => +s.sceneNumber === +sceneNumber);
+  if(!sc) return { error: 'clip not found' };
+  if(sc.dialogue) return { error: `clip ${sceneNumber} has on-screen dialogue, so it needs its speaker` };
+  const row = (getOutline() || []).find(r => +r.row === +sc.outlineRow) || {};
+  const planned = sceneVisual(sc);
+  const kinds = OBJECT_VISUALS.concat('place');
+  const fixed = kinds.includes(planned) ? planned : '';
+  const near = (job.scenes || []).filter(s => s !== sc && Math.abs(s.sceneNumber - sc.sceneNumber) <= 6 && isObjectScene(s)).map(s => `clip ${s.sceneNumber} (${sceneVisual(s) || 'object'}): ${String(s.imagePrompt || '').slice(0, 110)}`);
+  const system = `You turn ONE clip of a story video from a picture of a person into a picture of a THING that makes the voice-over clearer. Reply with ONLY a JSON object: {"visual": "detail"|"document"|"map"|"diagram"|"place", "shotType": string, "cameraMovement": string, "lens": string, "lighting": string, "imagePrompt": string, "videoAudioPrompt": string}.
+Kind of picture: ${fixed ? `"${fixed}" (already planned)` : 'choose the one that explains the voice-over best — a method: diagram or detail; a journey or distance: map; an order, law, price, plan or proof: document; a size or place: place; a clue, tool, food or danger: detail'}.
+Rules: English only. Render style: ${objectStyleTag()}. Period: ${scenePeriod(sc) || 'the story\'s time and place'} — everything shown is accurate to it. No person and no face; in a "detail" or "document" an anonymous hand may enter. Never mention a character. Keep the clip's place, time of day and story moment; show something that would really be there. AI images cannot spell: no words, numbers or labels to read, only ink marks, seals, symbols and lines.
+imagePrompt: start with the thing itself — exact form, material, wear, size, the surface it lies on, one light source, foreground and background. videoAudioPrompt: the same frame, then ONE real movement of the thing (a flame moves the shadow, dust falls, a line draws itself along the route), one slow camera move, concrete ambient sound, no music, no speech. Each under ~110 words.`;
+  const user = `Voice-over of this clip: "${sc.narrationLine || ''}"
+Plan: ${row.summary || sc.summary || '—'}${row.location ? ` @ ${row.location} (${row.timeOfDay || ''})` : ''}
+Current picture (of a person — replace it): ${String(sc.imagePrompt || '').slice(0, 700)}
+Pictures of things close to it (make this one different):\n${near.join('\n') || '(none)'}`;
+  const res = await callTask('scenePrompts', system, user, { step: 'Detail shot', signal: o.signal || null });
+  const out = res && (res.imagePrompt ? res : (res.scene || res));
+  if(!out || typeof out.imagePrompt !== 'string' || !out.imagePrompt.trim() || typeof out.videoAudioPrompt !== 'string' || !out.videoAudioPrompt.trim()) return { error: 'the AI returned no prompts' };
+  if(!o.auto && !o.snapped && !(await snapshotOrAsk('Detail shot', `Before turning clip ${sceneNumber} into a detail shot`, { clips: [+sceneNumber] }))) return { error: 'stopped — no version could be saved' };
+  const keep = {}; ['imagePrompt', 'videoAudioPrompt', 'blocking', 'charactersInScene', 'speaker', 'visual', 'shotType', 'cameraMovement', 'lens', 'lighting'].forEach(k => { keep[k] = sc[k] == null ? null : sc[k]; });
+  sc._history = (sc._history || []).concat([keep]).slice(-5);
+  const v = normVisual(out.visual);
+  Object.assign(sc, { imagePrompt: out.imagePrompt.trim(), videoAudioPrompt: out.videoAudioPrompt.trim(), charactersInScene: [], blocking: [], speaker: null, visual: fixed || (kinds.includes(v) ? v : 'detail') });
+  ['shotType', 'cameraMovement', 'lens', 'lighting'].forEach(k => { if(typeof out[k] === 'string' && out[k].trim()) sc[k] = out[k].trim(); });
+  await saveJobToStorage(true);
+  return { detail: `Clip ${sceneNumber} now shows a ${sc.visual}.` };
+}
+async function makeDetailShots(clips){
+  if(!(await snapshotOrAsk('Detail shots', `Before turning ${clips.length} clip(s) into detail shots`, { clips: clips.map(Number) }))) return { error: 'stopped — no version could be saved' };
+  let done = 0, err = '';
+  for(const c of clips){
+    let r;
+    try{ r = await makeDetailShot(c, { snapped: true }); }catch(e){ r = { error: e.message }; }
+    if(r && !r.error) done++; else err = (r && r.error) || 'no change';
+  }
+  return done ? { detail: `${done} of ${clips.length} clip${clips.length > 1 ? 's' : ''} now show a detail, document, map, diagram or place.` } : { error: err || 'no change' };
+}
+async function detailShotClick(idx){
+  const sc = job.scenes[idx];
+  if(!sc) return;
+  const key = `scene-${sc.sceneNumber}`;
+  if(regenBusy.has(key)) return;
+  regenBusy.add(key); renderResults();
+  try{ const r = await makeDetailShot(sc.sceneNumber); showToast(r.error ? 'Could not change the picture: ' + r.error : r.detail + ' Generate its image again.'); }
+  catch(e){ showToast('Could not change the picture: ' + e.message); }
+  finally{ regenBusy.delete(key); renderResults(); }
+}
 function clonePlan(o){ return JSON.parse(JSON.stringify(o)); }
 // One focused repair request: the problems + the plan, nothing else.
 async function repairPlanCandidate(cand, warns, lockedUpTo, signal, ropts){
@@ -3486,20 +4092,21 @@ async function repairPlanCandidate(cand, warns, lockedUpTo, signal, ropts){
   const editor = !!(ropts && ropts.editor);
   const hasArc = !!(cand.spine || cand.outline.some(r => r.tension || r.emotion || r.breather) || job.spineExpected);
   const wokeUp = isWokeUpJob();
-  const fmt = r => `${r.row}. [${r.kind} · ${r.beat}] @ ${r.location} (${r.timeOfDay}) — ${r.summary} {purpose: ${r.purpose || '—'}}${hasArc ? ` {tension: ${r.tension || '?'} · emotion: ${r.emotion || '?'}${r.breather ? ' · breather' : ''}}` : ''}${wokeUp && r.experience ? ` {experience: ${r.experience}}` : ''}${wokeUp && r.mode ? ` {mode: ${r.mode}}` : ''}`;
+  const fmt = r => `${r.row}. [${r.kind} · ${r.beat}] @ ${r.location} (${r.timeOfDay}) — ${r.summary} {purpose: ${r.purpose || '—'}}${hasArc ? ` {tension: ${r.tension || '?'} · emotion: ${r.emotion || '?'}${r.breather ? ' · breather' : ''}}` : ''}${wokeUp && r.experience ? ` {experience: ${r.experience}}` : ''}${wokeUp && r.mode ? ` {mode: ${r.mode}}` : ''}${r.visual ? ` {visual: ${r.visual}}` : ''}${jobStoryMode() ? `${r.sequence ? ` {sequence: ${r.sequence}}` : ''}${r.change ? ` {change: ${r.change}}` : ''}${r.reveal ? ` {reveal: ${r.reveal}}` : ''}` : ''}`;
   const required = warns.filter(w => !isArcNote(w)), optional = warns.filter(isArcNote);
-  const system = (wokeUp ? WOKEUP_REPAIR_NOTE : isHowToJob() ? HOWTO_REPAIR_NOTE : '') + `You are a senior story editor repairing a video's scene plan so a first-time viewer can follow it and stays to the end. Reply with ONLY JSON:
-{"outline": [{"row": number, "beat": string, "kind": "source"|"expansion"|"outro", "sourceBeat": number|null, "location": string, "timeOfDay": string, "summary": string, "purpose": string${hasArc ? ', "tension": number, "emotion": string, "breather": boolean' : ''}}], "retentionMap": object${hasArc ? ', "storySpine": object' : ''}, "renames": [{"from": string, "to": string}], "changes": [string]${editor ? ', "editorFindings": [object], "editorVerdict": string' : ''}}
+  const modeOn = !!jobStoryMode();
+  const system = storyModeRepairNote() + (wokeUp ? WOKEUP_REPAIR_NOTE : isHowToJob() ? HOWTO_REPAIR_NOTE : '') + `You are a senior story editor repairing a video's scene plan so a first-time viewer can follow it and stays to the end. Reply with ONLY JSON:
+{"outline": [{"row": number, "beat": string, "kind": "source"|"expansion"|"outro", "sourceBeat": number|null, "location": string, "timeOfDay": string, "visual": "character"|"crowd"|"pov"|"place"|"detail"|"document"|"map"|"diagram", "summary": string, "purpose": string${modeOn ? ', "sequence": string, "change": string, "reveal": string' : ''}${hasArc ? ', "tension": number, "emotion": string, "breather": boolean' : ''}}], ${modeOn ? '"storyArchitecture": object, ' : ''}"retentionMap": object${hasArc ? ', "storySpine": object' : ''}, "renames": [{"from": string, "to": string}], "changes": [string]${editor ? ', "editorFindings": [object], "editorVerdict": string' : ''}}
 HARD RULES:
 - Fix EVERY problem in the list. Change as little else as possible.
 - Keep EXACTLY ${N} rows, numbered 1-${N}.${lockedUpTo ? ` Rows 1-${lockedUpTo} are already filmed — return them UNCHANGED.` : ''}
-- Keep the source's core events, ending, moral and the secret (and its reveal at 65-85% of rows; the hero's own small secret not before ~35%).
-- Story clarity: the incident (what happened) by row 3; the hero's name + role + key trait said in one line by row 3 (put it in retentionMap.heroIntro); every arrest/accusation states the charge and evidence; important people named with their role at first appearance; side characters get a one-line intro; the origin of every piece of evidence is explained (how did it get there / who took it); flashbacks labelled as memories, max 2-3 rows; trial order = accusation before defence; a truth the hero told privately reaches the judges; any lesson/motto is stated word for word; the last story rows mirror an opening situation reversed, then the outro.
+- Keep the source's core events, ending, moral and the secret ${jobStoryMode() ? `(${RETENTION_BY_MODE[jobStoryMode()]})` : `(and its reveal at 65-85% of rows; the hero's own small secret not before ~35%)`}.
+- Story clarity: the incident (what happened) by row 3; ${isYouStory() ? 'who "You" are, clear by row 3 (retentionMap.heroIntro — never a name)' : "the hero's name + role + key trait said in one line by row 3 (put it in retentionMap.heroIntro)"}; every arrest/accusation states the charge and evidence; important people named with their role at first appearance; side characters get a one-line intro; the origin of every piece of evidence is explained (how did it get there / who took it); flashbacks labelled as memories, max 2-3 rows; trial order = accusation before defence; a truth the hero told privately reaches the judges; ${wokeUp ? 'no lesson or motto is ever stated' : 'any lesson/motto is stated word for word'}; ${jobStoryMode() === 'survival' ? 'the last story rows give the verdict' : jobStoryMode() === 'mystery' ? 'the last story rows settle the mystery' : 'the last story rows mirror an opening situation reversed'}, then the outro.
 - No filler: every expansion row has a real purpose (intro / stakes / plant / payoff / obstacle / turn / confession / relationship / aftermath / mirror). No rows of only waiting, glancing, walking, carrying, or repeated reactions; a silence gets at most 2 rows. Replace filler with NEW information (evidence, obstacles, a supporting character's small arc). No recaps, no two rows showing the same thing.
 - Every clue in retentionMap.plants has a later payoffRow and a "payoff" saying how it is USED to change the outcome; add any new clue you introduce.
 - If two character names look alike, rename the less important one in "renames" (and use the new name everywhere).
 - Keep retentionMap complete and its row numbers consistent with the new outline (incidentRow, heroIntroRow, heroIntro, mysteryAAnsweredRow, revealRow, stakesRow, plants, openLoopRows, flashbackRows, mirrorEnding, secret, hookQuestion, mysteryA, mysteryB, stakes).
-- English only. Each summary one sentence, max 22 words. "changes" = short list of what you changed.${hasArc ? `
+- English only. Each summary one sentence, max 26 words. "changes" = short list of what you changed.${hasArc ? `
 - Keep the story spine: return "storySpine" (protagonist, want, need, flaw, outerConflict, innerConflict, stakes, resolution, takeaway, and the five turningPoints — inciting incident, point of no return, midpoint, dark moment, climax — each {name, row, event, note}) with row numbers matching the new outline, and give every row "tension" (1-5), "emotion" (one word) and "breather" (true only for a deliberate quiet scene — it still has its spoken line). Story-arc NOTES are optional: change something for a note only if it clearly helps this story.` : ''}${editor ? storyEditorBlock() : ''}${ropts && ropts.single ? `
 THIS IS A SINGLE-PROBLEM FIX: change ONLY what the one listed problem needs. Keep the premise, every character, the outcome and every other row exactly as they are.${wokeUp && /^World balance/.test(String(warns[0] || '')) ? ` This problem is about the DISTRIBUTION of the whole episode, so fixing it usually means rewriting several rows (merge or replace the excess rows with new experiences, return "experienceMap" with any new experiences); change as many rows as it takes to get fully under the limit, and nothing else.` : ''}` : ''}`;
   const user = `Story: ${t.logline || job.topic || ''}
@@ -3535,18 +4142,25 @@ CURRENT endingPlan (return as "endingPlan", row numbers matching the new outline
 ${JSON.stringify(cand.endingPlan || null)}
 
 CURRENT dangerLine (return as "dangerLine", row numbers matching the new outline; write one if it is null):
-${JSON.stringify(cand.dangerLine || null)}` : ''}
+${JSON.stringify(cand.dangerLine || null)}` : ''}${modeOn ? `
+
+CURRENT storyArchitecture (return it complete, row numbers matching the new outline; write it if it is null):
+${JSON.stringify(cand.storyArchitecture || null)}` : ''}
 
 CURRENT PLAN (${N} rows):
 ${cand.outline.map(fmt).join('\n')}`;
   const res = await callTask('review', system, user, { signal, step: editor ? 'Plan check + story editor' : (ropts && ropts.single ? 'Fix in plan' : 'Plan repair') });
   const outline = normalizeOutline(res && res.outline);
   if(!outline || outline.length !== N) throw new Error(`repair returned ${outline ? outline.length : 0} rows instead of ${N}`);
+  outline.forEach((r, i) => { const v = (cand.outline[i] || {}).visual; if(!r.visual && v) r.visual = v; });
+  // Mode fields a repair left out: the sequence stays; change / reveal only while the row itself is the same.
+  if(modeOn) outline.forEach((r, i) => { const o = cand.outline[i] || {}; if(!r.sequence && o.sequence) r.sequence = o.sequence; if(r.summary === o.summary){ if(!r.change && o.change) r.change = o.change; if(!r.reveal && o.reveal) r.reveal = o.reveal; } });
   if(lockedUpTo) for(let i = 0; i < lockedUpTo; i++) outline[i] = cand.outline[i];
   // A repair that dropped the arc fields keeps the old ones row by row.
   if(hasArc && !outline.some(r => r.tension)) outline.forEach((r, i) => { const o = cand.outline[i] || {}; ['tension', 'emotion', 'breather'].forEach(k => { if(o[k] != null && r[k] == null) r[k] = o[k]; }); });
   const spineOut = hasArc ? (normalizeSpine(res.storySpine, N) || cand.spine || null) : (cand.spine || null);
   let next = { outline, retentionMap: (res.retentionMap && typeof res.retentionMap === 'object') ? res.retentionMap : cand.retentionMap, spine: spineOut, characters: clonePlan(cand.characters || []), renames: (cand.renames || []).slice(), changes: Array.isArray(res.changes) ? res.changes.slice(0, 12) : [] };
+  if(modeOn){ const na = normalizeStoryArch(res.storyArchitecture, jobStoryMode()); next.storyArchitecture = na && na.sequences.length ? na : (cand.storyArchitecture || null); }
   if(wokeUp){
     next.experienceMap = Array.isArray(res.experienceMap) && res.experienceMap.length ? res.experienceMap : (cand.experienceMap || null);
     next.questions = Array.isArray(res.questions) && res.questions.length ? res.questions : (cand.questions || null);
@@ -3566,7 +4180,7 @@ ${cand.outline.map(fmt).join('\n')}`;
   if(renames.length){
     const pairs = renames.map(r => ({ original: String(r.from).trim(), renamed: String(r.to).trim() }));
     const changes = next.changes; // keep the change log as written ("Renamed X to Y")
-    const renamed = applyNameChanges({ outline: next.outline, retentionMap: next.retentionMap, characters: next.characters, spine: next.spine }, pairs);
+    const renamed = applyNameChanges({ outline: next.outline, retentionMap: next.retentionMap, characters: next.characters, spine: next.spine, ...(next.storyArchitecture ? { storyArchitecture: clonePlan(next.storyArchitecture) } : {}) }, pairs);
     next = Object.assign(next, renamed, { changes, renames: (cand.renames || []).concat(pairs) });
   }
   return next;
@@ -3586,6 +4200,7 @@ async function runPlanGate(opts){
   if(isWokeUpJob() && job.treatment.throughline) base.throughline = clonePlan(job.treatment.throughline);
   if(isWokeUpJob() && job.treatment.endingPlan) base.endingPlan = clonePlan(job.treatment.endingPlan);
   if(isWokeUpJob() && job.treatment.dangerLine) base.dangerLine = clonePlan(job.treatment.dangerLine);
+  if(jobStoryMode() && storyArch()) base.storyArchitecture = clonePlan(storyArch());
   const versions = [{ label: 'Original plan', cand: base, audit: auditPlanCandidate(base) }];
   let best = versions[0];
   // AI story editor: ONCE per plan (or when asked again), inside round 1.
@@ -3686,16 +4301,20 @@ function checkRetention(){
   const pct = n => Math.round((+n / N) * 100);
   const valid = n => Number.isFinite(+n) && +n >= 1 && +n <= N;
 
+  // Each storytelling mode keeps viewers in its own way, so its timing windows differ.
+  const sMode = jobStoryMode();
+  const aWin = sMode === 'cinematic' || sMode === 'survival' ? [25, 70] : [30, 65];
+  const rWin = sMode === 'survival' ? [65, 98] : sMode === 'cinematic' ? [50, 92] : [60, 90];
   if(m.hookQuestion) ok.push(`Hook question: ${m.hookQuestion}`); else warn.push('No hook question defined.');
 
   if(valid(m.mysteryAAnsweredRow)){
     const p = pct(m.mysteryAAnsweredRow);
-    (p >= 30 && p <= 65 ? ok : warn).push(`Mystery A answered at row ${m.mysteryAAnsweredRow} (${p}%)${p < 30 ? ' — too early, the first question dies fast' : p > 65 ? ' — too late, the middle drags' : ''}.`);
+    (p >= aWin[0] && p <= aWin[1] ? ok : warn).push(`Mystery A answered at row ${m.mysteryAAnsweredRow} (${p}%)${p < aWin[0] ? ' — too early, the first question dies fast' : p > aWin[1] ? ' — too late, the middle drags' : ''}.`);
   }else warn.push('No midpoint answer row for Mystery A.');
 
   if(valid(m.revealRow)){
     const p = pct(m.revealRow);
-    (p >= 60 && p <= 90 ? ok : warn).push(`Secret revealed at row ${m.revealRow} of ${N} (${p}%)${p < 60 ? ' — too early, viewers can leave once it\'s known' : p > 90 ? ' — very late, little time to land the payoff' : ''}.`);
+    (p >= rWin[0] && p <= rWin[1] ? ok : warn).push(`Secret revealed at row ${m.revealRow} of ${N} (${p}%)${p < rWin[0] ? ' — too early, viewers can leave once it\'s known' : p > rWin[1] ? ' — very late, little time to land the payoff' : ''}.`);
     if(valid(m.mysteryAAnsweredRow) && +m.mysteryAAnsweredRow >= +m.revealRow) warn.push('Mystery A is answered at or after the reveal — they should be two separate turns.');
     const tail = N - +m.revealRow;
     if(tail > Math.max(4, Math.round(N * 0.3))) warn.push(`${tail} rows after the reveal — the ending may feel long once the secret is out.`);
@@ -3711,7 +4330,7 @@ function checkRetention(){
   (goodPlants.length >= 2 ? ok : warn).push(`${goodPlants.length} planted clue(s) with a later payoff${goodPlants.length < 2 ? ' — aim for at least 2' : ''}.`);
   if(plants.length > goodPlants.length) warn.push(`${plants.length - goodPlants.length} clue(s) have no valid later payoff row.`);
 
-  if(m.mirrorEnding) ok.push(`Mirror ending: ${m.mirrorEnding}`); else warn.push('No mirror ending planned.');
+  if(m.mirrorEnding) ok.push(`Mirror ending: ${m.mirrorEnding}`); else if(sMode !== 'survival' && sMode !== 'mystery') warn.push('No mirror ending planned.');
 
   // Plan hygiene: filler rows, near-duplicates, look-alike names.
   { const h = planHygieneWarnings(outline, (job.styleBlock && job.styleBlock.characters) || []); warn.push(...h.warn); ok.push(...h.ok); }
@@ -3725,7 +4344,7 @@ function checkRetention(){
   }else if('incidentRow' in m || 'heroIntroRow' in m) warn.push('The main character is never clearly introduced.');
   if('heroIntroRow' in m){
     if(m.heroIntro) ok.push(`Hero intro line: ${m.heroIntro}`);
-    else warn.push('No hero introduction line (name, role, trait) — viewers may not know who the main character is.');
+    else if(!isYouStory()) warn.push('No hero introduction line (name, role, trait) — viewers may not know who the main character is.');
   }
   if(plants.some(p => 'payoff' in p) || 'heroIntro' in m){
     const unused = plants.filter(p => !p.payoff || !String(p.payoff).trim());
@@ -3865,7 +4484,7 @@ function monetizeRule(history, brief){
   const core = `\nUNIQUE & MONETIZATION-SAFE RULE — this channel is in the YouTube Partner Program and must stay monetized (YouTube's "inauthentic content" and advertiser-friendly guidelines):
 (a) ORIGINAL, NOT MASS-PRODUCED: the video must feel hand-made, never templated. Do not open with "Once upon a time", "Long ago", "In a small village", "Have you ever wondered" or any other stock opener, and never reuse the opening words, hook, twist or closing line of a past story.
 (b) REAL VALUE: a specific human situation, a character who changes, and a lesson the viewer can use in their own life. No filler, no repeated scenes, no padding to reach the length.
-(c) ADVERTISER-FRIENDLY in every field, prompts included: no blood, gore or injury detail (keep fights and danger bloodless, implied or off-screen); no detailed death on screen; no suicide or self-harm; no sexual content, nudity or suggestive poses; no swearing or slurs, not even mild ones; no drugs, smoking or drunkenness as a focus; no weapon pointed at the camera; no real people, real brands or real tragedies/news events; no jokes that mock any group; no child in danger shown graphically. Fear, conflict, loss and sadness are fine when shown with restraint.
+(c) ADVERTISER-FRIENDLY in every field, prompts included: no blood, gore or injury detail (keep fights and danger bloodless, implied or off-screen); no detailed death on screen; no suicide or self-harm; no sexual content, nudity or suggestive poses; no swearing or slurs, not even mild ones; no drugs, smoking or drunkenness as a focus; no weapon pointed at the camera; no living real people, real brands or recent tragedies/news events (documented history and people of the distant past are fine, told with respect and restraint); no jokes that mock any group; no child in danger shown graphically. Fear, conflict, loss and sadness are fine when shown with restraint.
 (d) HONEST PACKAGING: the thumbnail title, video titles and hook promise only what the story really delivers — curiosity yes, false promises no.`;
   if(brief) return core;
   const cut = (v, n) => String(v || '').slice(0, n);
@@ -3890,7 +4509,7 @@ function uniquenessPlanWarnings(characters){
   if(!past.length) return [];
   const warns = [];
   (characters || []).forEach(c => {
-    if(!c || !c.name || (/^you$/i.test(String(c.name).trim()) && isWokeUpJob())) return;
+    if(!c || !c.name || /^you$/i.test(String(c.name).trim())) return;
     const keys = nameKeys(c.name);
     const hit = past.find(s => (s.names || []).some(n => { const k = nameKeys(n); for(const x of keys) if(k.has(x)) return true; return false; }));
     if(hit) warns.push(`Name reused from a past story: "${c.name}" was already used in "${hit.title || hit.topic || 'an earlier video'}" — give this character a brand-new name so every video feels unique.`);
@@ -4126,7 +4745,7 @@ function seoExtraRules(){
 function jobRulesTail(styleName, customStyle, setting, retentionOn, opts){
   const o = opts || storyOptsFromJob();
   return blockingRule() + styleLockRule(styleName, customStyle) + settingLockRule(setting) + storyCraftRule(setting) +
-    speechModeRule() + visualRegisterRule() + wokeUpRule() + howToRule() + outroRule() + musicThemeRule() + retentionWriteRule(retentionOn) +
+    speechModeRule() + visualRegisterRule() + wokeUpRule() + howToRule() + visualMixRule() + outroRule() + musicThemeRule() + retentionWriteRule(retentionOn) +
     (o.simpleEnglish ? simpleEnglishRule() : '') + (o.monetizeSafe ? monetizeRule(o.history || [], !!o.brief) : '');
 }
 
@@ -4138,11 +4757,13 @@ async function generateScript(){
   let source = document.getElementById('source').value.trim();
   const minuteVal = parseFloat(document.getElementById('minute').value);
   const topic = document.getElementById('topic').value.trim();
+  const modeSetting = storyModeFromForm();
+  ruleJob = null; // a new plan always follows the form
   const setting = getFormSetting();
   const customStyle = currentStyle === 'Other' ? document.getElementById('customStyle').value.trim() : '';
   document.getElementById('errBox').style.display = 'none';
 
-  if(!source && (isWokeUpAngle(topic) || isHowToAngle(topic))) source = topic; // "What If You Woke Up in …" is a full brief on its own
+  if(!source && (isWokeUpAngle(topic) || isHowToAngle(topic) || isTopicBrief(topic))) source = topic; // "What If You Woke Up in …" is a full brief on its own
   if(!source){
     showError('Add source material before generating — paste the actual story, transcript, or a detailed description of what happens.');
     return;
@@ -4188,10 +4809,10 @@ async function generateScript(){
     const outroOn = !!(document.getElementById('outroCta') && document.getElementById('outroCta').checked);
     const retentionOn = isRetentionFormOn();
     const storyHist = await loadStoryHistory();
-    const planNote = planningRule(targetSceneCount, expandMode, outroOn) + (retentionOn ? retentionPlanRule() : '') + storySpineRule();
-    const systemPrompt = baseSystemPrompt() + `\nRules: styleBlock.description must reflect the requested character style per RENDER STYLE LOCK below. This is the OPENING batch of a longer video — cover only roughly the first 40-50 seconds as consecutive 8-10 second scenes, starting at 0:00, and make sure this batch covers the "Hook" and the start of "Build". Work in this order: (1) per SOURCE BEAT EXTRACTION, list treatment.sourceBeats as concrete, specific moments from the source material (as retold per ORIGINAL RETELLING below); (2) per PLANNING & EXPANSION RULE below, build treatment.locations and the FULL treatment.outline for the whole video; (3) only then write scenes — for outline rows 1-${BATCH_SIZE} ONLY (fewer if the outline is shorter), one scene per row, each with "outlineRow" set and depicting exactly that row.${planNote} Per HOOK & RETENTION: since this batch includes the Hook, open the very first scene already inside concrete action or an unresolved question pulled from sourceBeats — ${isWokeUpAngle(topic) ? 'never a quiet establishing shot or a calm waking-up: You jolt awake already frightened, per STRANGER ARC' : 'never a quiet establishing or waking-up moment'} — and write its logline/narration/dialogue to match: specific, active, no throat-clearing openers. If this is an ad/commercial piece, per ADS / COMMERCIAL STORYBOARD STRUCTURE this batch should open on ORDINARY WORLD with no product visible yet, saving PRODUCT INTRODUCTION for shortly after — otherwise ignore this sentence entirely. Vary shot size and camera movement scene to scene — never repeat the same combination twice in a row. Per VISUAL VARIETY: each scene's imagePrompt must show a visibly different pose/action/framing AND a visibly different specific background/set-dressing detail (a different spot within the one locked location, not the same patch of backdrop repeated) than the scene before it, even with environment and lighting locked — before finalizing, compare each imagePrompt to the one before it and rewrite either if they'd render as near-identical images, backgrounds included. Per ACTION CONTINUITY: each scene's opening action must visibly pick up from exactly where the previous scene's action ended — same body position, same object in hand, same emotional beat continuing — not a jump to an unrelated moment; check this against the previous scene before finalizing each one. Per CROWD & SCENE POPULATION RULE: if this batch's setting inherently implies other people (a city, a competition, a school, a market, a crowd of any kind), populate the imagery with concrete background people, not just the named cast alone in an empty-looking space — and make sure each of those background people is a visually distinct look dressed in the clothing of this scene's exact time and place (name the garments; nothing modern unless the scene is modern), never the named character's own description reused or reworded for someone else in the crowd. Per CHARACTER FACE VISIBILITY RULE: whenever a named character appears in this batch's scenes, keep their face clearly visible and unobstructed in imagePrompt and restate their faceSignature — no back-of-head, silhouette, or face-hidden framing — so the reference-image animation workflow has a consistent face to lock onto. Per EXTENDED SINGLE-ACTION PACING RULE: if this batch depicts one continuous ongoing event (a race, chase, competition, struggle), do not let it sit unchanged for more than 3-4 scenes without a concrete development — introduce one, or compress toward the event's resolution instead of padding it. Keep imagePrompt and videoAudioPrompt concise enough that the whole response fits in the token budget — but this does NOT apply to "dialogue" or "narrationLine": those must always hit their full 20-25 word / 8-10 second length regardless, even if it means fewer scenes in this batch. Never shorten a spoken line just to save tokens. Per LANGUAGE RULE: every field must be in English except "dialogue" and "narrationLine" — even if the source material below is itself written in ${document.getElementById('language').value}, describe it in English; only the spoken lines follow ${document.getElementById('language').value}.` + jobRulesTail(currentStyle, customStyle, setting, retentionOn, Object.assign(storyOptsFromForm(), { history: storyHist }));
+    const planNote = planningRule(targetSceneCount, expandMode, outroOn) + (retentionOn ? retentionPlanRule(modeSetting, topic) : '') + storySpineRule();
+    const systemPrompt = baseSystemPrompt() + `\nRules: styleBlock.description must reflect the requested character style per RENDER STYLE LOCK below. This is the OPENING batch of a longer video — cover only roughly the first 40-50 seconds as consecutive 8-10 second scenes, starting at 0:00, and make sure this batch covers the "Hook" and the start of "Build". ${storyModePlanRule(modeSetting, topic, source)}Work in this order: ${storyModeApplies(modeSetting, topic) ? '(0) decide the STORYTELLING MODE architecture above: question, sequences, escalation, ending; every later step serves it; ' : ''}(1) per SOURCE BEAT EXTRACTION, list treatment.sourceBeats as concrete, specific moments from the source material (as retold per ORIGINAL RETELLING below); (2) per PLANNING & EXPANSION RULE below, build treatment.locations and the FULL treatment.outline for the whole video; (3) only then write scenes — for outline rows 1-${BATCH_SIZE} ONLY (fewer if the outline is shorter), one scene per row, each with "outlineRow" set and depicting exactly that row.${planNote} Per HOOK & RETENTION: since this batch includes the Hook, open the very first scene already inside concrete action or an unresolved question pulled from sourceBeats — ${isWokeUpAngle(topic) ? 'never a quiet establishing shot or a calm waking-up: You jolt awake already frightened, per STRANGER ARC' : 'never a quiet establishing or waking-up moment'} — and write its logline/narration/dialogue to match: specific, active, no throat-clearing openers. If this is an ad/commercial piece, per ADS / COMMERCIAL STORYBOARD STRUCTURE this batch should open on ORDINARY WORLD with no product visible yet, saving PRODUCT INTRODUCTION for shortly after — otherwise ignore this sentence entirely. Vary shot size and camera movement scene to scene — never repeat the same combination twice in a row. Per VISUAL VARIETY: each scene's imagePrompt must show a visibly different pose/action/framing AND a visibly different specific background/set-dressing detail (a different spot within the one locked location, not the same patch of backdrop repeated) than the scene before it, even with environment and lighting locked — before finalizing, compare each imagePrompt to the one before it and rewrite either if they'd render as near-identical images, backgrounds included. Per ACTION CONTINUITY: each scene's opening action must visibly pick up from exactly where the previous scene's action ended — same body position, same object in hand, same emotional beat continuing — not a jump to an unrelated moment; check this against the previous scene before finalizing each one. Per CROWD & SCENE POPULATION RULE: if this batch's setting inherently implies other people (a city, a competition, a school, a market, a crowd of any kind), populate the imagery with concrete background people, not just the named cast alone in an empty-looking space — and make sure each of those background people is a visually distinct look dressed in the clothing of this scene's exact time and place (name the garments; nothing modern unless the scene is modern), never the named character's own description reused or reworded for someone else in the crowd. Per CHARACTER FACE VISIBILITY RULE: whenever a named character appears in this batch's scenes, keep their face clearly visible and unobstructed in imagePrompt and restate their faceSignature — no back-of-head, silhouette, or face-hidden framing — so the reference-image animation workflow has a consistent face to lock onto. Per EXTENDED SINGLE-ACTION PACING RULE: if this batch depicts one continuous ongoing event (a race, chase, competition, struggle), do not let it sit unchanged for more than 3-4 scenes without a concrete development — introduce one, or compress toward the event's resolution instead of padding it. Keep imagePrompt and videoAudioPrompt concise enough that the whole response fits in the token budget — but this does NOT apply to "dialogue" or "narrationLine": those must always hit their full 20-25 word / 8-10 second length regardless, even if it means fewer scenes in this batch. Never shorten a spoken line just to save tokens. Per LANGUAGE RULE: every field must be in English except "dialogue" and "narrationLine" — even if the source material below is itself written in ${document.getElementById('language').value}, describe it in English; only the spoken lines follow ${document.getElementById('language').value}.` + jobRulesTail(currentStyle, customStyle, setting, retentionOn, Object.assign(storyOptsFromForm(), { history: storyHist }));
 
-    const userPrompt = `Source material (a premise to retell originally — rename every character):\n${source}\n\n${totalSeconds ? `Total video length: ${minuteVal} minutes (${totalSeconds}s)` : "Length not specified — treat as a short clip"}\n${topic ? (isWokeUpAngle(topic) ? wokeUpAngleLine(topic) : isHowToAngle(topic) ? howToAngleLine(topic) : `Retelling angle (secondary — a stylistic twist only, must never override or replace the source material's actual content above): ${topic}`) : `No retelling angle given — follow the source material's own story directly, with no reframing.`}\nCharacter / render style: ${styleLabelFor(currentStyle, customStyle)}\nStory setting / cultural context: ${setting || 'Auto — infer one setting from the source and lock it'}\nOutput language for dialogue/narration: ${document.getElementById('language').value}\nScene plan: ${targetSceneCount ? (expandMode === 'strict' ? `source only — up to ~${targetSceneCount} scenes, fewer if the source is thinner` : `exactly ${targetSceneCount} outline rows — expand faithfully if the source is shorter`) : 'as many rows as the source supports'}${retentionOn ? '\nStory doctor: ON — restructure for retention per STORY DOCTOR and return treatment.retentionMap' : ''}`;
+    const userPrompt = `Source material (${isShortBrief(source) ? 'the topic to build the story from — people you invent get new names; real historical people, places and events keep theirs' : 'a premise to retell originally — rename every character'}):\n${source}\n\n${totalSeconds ? `Total video length: ${minuteVal} minutes (${totalSeconds}s)` : "Length not specified — treat as a short clip"}\n${topic ? (isWokeUpAngle(topic) ? wokeUpAngleLine(topic) : isHowToAngle(topic) ? howToAngleLine(topic) : source === topic ? 'The source above is the TOPIC of the video: build the story it asks for.' : `Retelling angle (secondary — a stylistic twist only, must never override or replace the source material's actual content above): ${topic}`) : `No retelling angle given — follow the source material's own story directly, with no reframing.`}\nCharacter / render style: ${styleLabelFor(currentStyle, customStyle)}\nStory setting / cultural context: ${setting || 'Auto — infer one setting from the source and lock it'}\nOutput language for dialogue/narration: ${document.getElementById('language').value}\nScene plan: ${targetSceneCount ? (expandMode === 'strict' ? `source only — up to ~${targetSceneCount} scenes, fewer if the source is thinner` : `exactly ${targetSceneCount} outline rows — expand faithfully if the source is shorter`) : 'as many rows as the source supports'}${retentionOn ? '\nStory doctor: ON — restructure for retention per STORY DOCTOR and return treatment.retentionMap' : ''}`;
 
     const gateOn = (isPlanGateOn() || isWokeUpAngle(topic) || isHowToAngle(topic)) && !!targetSceneCount;
     const planFirstNote = gateOn ? `\nPLAN-FIRST OVERRIDE — this wins over any instruction above to write scenes now: return "scenes": [] (an empty array) in THIS response. Put all the effort into sourceBeats, treatment.outline (every row with a real "purpose"), treatment.retentionMap, styleBlock (characters with clearly different-sounding names) and the thumbnail. The plan will be checked and then the scenes are written in a separate step.` : '';
@@ -4215,6 +4836,8 @@ async function generateScript(){
       scenes: parsed.scenes,
       totalSeconds: totalSeconds,
       expandMode,
+      storyModeSetting: modeSetting,
+      speechMode: { dialogue: document.getElementById('dialogueMode').checked, narration: document.getElementById('narrationFirst').checked },
       retentionMode: retentionOn,
       simpleEnglish: storyOptsFromForm().simpleEnglish,
       monetizeSafe: storyOptsFromForm().monetizeSafe,
@@ -4224,6 +4847,7 @@ async function generateScript(){
     pendingUsage.splice(0).forEach(r => addUsage(job, r));
     if(job.treatment){
       job.treatment.outline = normalizeOutline(job.treatment.outline);
+      settleStoryMode(job, modeSetting, topic, source);
       // Phase 3: plans made with the spine rule are checked for it.
       job.spineExpected = !!job.treatment.outline;
       job.treatment.storySpine = normalizeSpine(job.treatment.storySpine, job.treatment.outline ? job.treatment.outline.length : 0);
@@ -4256,9 +4880,10 @@ async function generateScript(){
       sc.outlineRow = r ? r.row : i + 1;
       if(r){ if(!sc.location) sc.location = r.location; if(!sc.summary) sc.summary = r.summary; if(!sc.beat) sc.beat = r.beat; }
     });
+    job.scenes.forEach(stampStoryMeta);
     renumberAndRetime(job.scenes);
     accOpenState = {};
-    job.nameLeaks = findNameLeaks((job.styleBlock && job.styleBlock.characters) || [], source);
+    job.nameLeaks = isShortBrief(source) ? [] : findNameLeaks((job.styleBlock && job.styleBlock.characters) || [], source);
     doneMap = {};
     await loadProgress();
     try{ recordStoryHistory(job); }catch(e){}
@@ -4339,7 +4964,8 @@ async function continueScript(){
       ? `\nPLAN FOR THIS BATCH — HARD CONSTRAINT: This video was fully planned in treatment.outline during the opening batch. Write EXACTLY one scene per outline row listed in the user message ("THIS BATCH'S ROWS" — it states how many rows and whether this batch ends the plan), in order, each with "outlineRow" set to its row number, depicting that row's location, time-of-day, and event. Rows of kind "expansion" are planned, faithful additions to the source — write them with the same craft and specificity as source rows, consistent with the characters, setting, and everything already shown. Use the full outline in the user message to foreshadow what is coming and to pay off what was set up earlier. ANTI-REPETITION: the user message lists every scene ALREADY WRITTEN — never depict, re-stage, or rephrase any of those moments, actions, or lines; if a row looks close to something already written, show the NEXT new development of that moment instead (keeping the row's location and purpose). Narration and dialogue must not reuse ideas, images, or phrasings from earlier lines.`
       : `\nLEGACY JOB (no saved outline): Generate the next 3-5 consecutive scenes. The user message lists every scene ALREADY WRITTEN — never depict, re-stage, or rephrase any of those moments, actions, or lines. Each new scene must show a new development, and the story may move to new specific locations within the established setting. If the source has nothing left to show, land the Payoff in this batch; if the previous scene is already the Payoff or an Outro, output {"scenes": []}.${isFinalBatch ? ' This is likely the final batch — land the Payoff.' : ''}`;
 
-    const systemPrompt = baseSystemPrompt() + outputOverride + planNote + `\nRules: This CONTINUES an existing shot list. Vary shot size and camera movement, and don't repeat the immediately preceding scene's combination. Per VISUAL VARIETY: this batch's first new imagePrompt must look clearly different (pose/action/framing, AND background) from the last scene of the previous batch quoted below, and every scene after that must keep differing from the one before it. Per ACTION CONTINUITY: if this batch's first scene stays in the same location as the previous scene, it must pick up exactly where that scene left off (quoted below); if its outline row moves to a new location or time, open with a clear establishing beat that makes the transition read as intentional. Per CROWD & SCENE POPULATION RULE: if the setting inherently implies other people, populate the imagery with concrete, visually distinct background people — never the named character's own description reused. Per CHARACTER FACE VISIBILITY RULE: keep every named character's face clearly visible in imagePrompt and restate their faceSignature. Per EXTENDED SINGLE-ACTION PACING RULE: never let one ongoing event sit unchanged for more than 3-4 scenes. Do not invent new named characters beyond the roster given below. Keep imagePrompt and videoAudioPrompt concise enough that the whole response fits in the token budget — but "dialogue" and "narrationLine" must always hit their full 8-10 second length. Per LANGUAGE RULE: every field must be in English except "dialogue" and "narrationLine", which follow ${lang}.` + jobRulesTail(job.characterStyle, job.customStyle || '', job.setting || '', !!job.retentionMode, Object.assign(storyOptsFromJob(), { brief: true }));
+    ruleJob = job; // from here the rules follow this job, not the form (which is empty after loading a job)
+    const systemPrompt = baseSystemPrompt() + outputOverride + planNote + storyModeWriteRule() + `\nRules: This CONTINUES an existing shot list. Vary shot size and camera movement, and don't repeat the immediately preceding scene's combination. Per VISUAL VARIETY: this batch's first new imagePrompt must look clearly different (pose/action/framing, AND background) from the last scene of the previous batch quoted below, and every scene after that must keep differing from the one before it. Per ACTION CONTINUITY: if this batch's first scene stays in the same location as the previous scene, it must pick up exactly where that scene left off (quoted below); if its outline row moves to a new location or time, open with a clear establishing beat that makes the transition read as intentional. Per CROWD & SCENE POPULATION RULE: if the setting inherently implies other people, populate the imagery with concrete, visually distinct background people — never the named character's own description reused. Per CHARACTER FACE VISIBILITY RULE: keep every named character's face clearly visible in imagePrompt and restate their faceSignature. Per EXTENDED SINGLE-ACTION PACING RULE: never let one ongoing event sit unchanged for more than 3-4 scenes. Do not invent new named characters beyond the roster given below. Keep imagePrompt and videoAudioPrompt concise enough that the whole response fits in the token budget — but "dialogue" and "narrationLine" must always hit their full 8-10 second length. Per LANGUAGE RULE: every field must be in English except "dialogue" and "narrationLine", which follow ${lang}.` + jobRulesTail(job.characterStyle, job.customStyle || '', job.setting || '', !!job.retentionMode, Object.assign(storyOptsFromJob(), { brief: true }));
 
     const nameChanges = (job.treatment && Array.isArray(job.treatment.nameChanges)) ? job.treatment.nameChanges : [];
     const nameChangesText = nameChanges.length
@@ -4349,11 +4975,13 @@ async function continueScript(){
     // With a full outline the source is mainly reference; long sources are trimmed.
     const src = job.source || '';
     const sourceTextForPrompt = (!outline || src.length <= 8000) ? src : src.slice(0, 8000) + '\n…(source truncated — the outline below already covers the rest)';
-    const fmtRow = r => `${r.row}. [${r.kind}${r.sourceBeat ? ` · source beat ${r.sourceBeat}` : ''} · ${r.beat}] @ ${r.location} (${r.timeOfDay}) — ${r.summary}${r.purpose ? ` {purpose: ${r.purpose}}` : ''}${r.experience ? ` {experience: ${wokeUpExperienceLabel(r.experience)}}` : ''}${r.era ? ` {era: ${r.era}}` : ''}${isWokeUpJob() && r.mode ? ` {mode: ${r.mode}}` : ''}`;
+    const fmtRow = r => `${r.row}. [${r.kind}${r.sourceBeat ? ` · source beat ${r.sourceBeat}` : ''} · ${r.beat}] @ ${r.location} (${r.timeOfDay}) — ${r.summary}${r.purpose ? ` {purpose: ${r.purpose}}` : ''}${r.experience ? ` {experience: ${wokeUpExperienceLabel(r.experience)}}` : ''}${r.era ? ` {era: ${r.era}}` : ''}${isWokeUpJob() && r.mode ? ` {mode: ${r.mode}}` : ''}${r.visual ? ` {visual: ${r.visual}${r.visual === 'character' ? '' : ' — charactersInScene must be []'}}` : ''}${jobStoryMode() && storySequenceOf(r) ? ` {${storySequenceOf(r).id}}` : ''}`;
     const youNote = r => { const yo = youOutfitForRow(r.row); return yo ? ` · You wear: ${yo.text}${yo.phase === 'arrival' ? ' (visibly out of place here)' : ''}` : ''; };
     const t = job.treatment || {};
 
-    const userPrompt = `Source material (a premise being retold originally):\n${sourceTextForPrompt}\n\n${job.currentTopic ? (isWokeUpAngle(job.currentTopic) ? wokeUpAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (strangerArc() ? `\nStranger arc (follow it): ${JSON.stringify(strangerArc())}` : '') + (t.filmLook ? `\nFilm look (follow it): ${JSON.stringify(t.filmLook)}` : '') + (detectNarrativeVoice(document.getElementById('topic').value) !== 'wokeup' ? '\n' + wokeUpRule(true) : '') : isHowToAngle(job.currentTopic) ? howToAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (detectNarrativeVoice(document.getElementById('topic').value) !== 'howto' ? '\n' + howToRule(true) : '') : `Retelling angle (secondary — a stylistic twist only): ${job.currentTopic}`) : `No retelling angle given — follow the source material's own story directly.`}\nCharacter / render style: ${styleLabelFor(job.characterStyle, job.customStyle)}\nStory setting / cultural context: ${job.setting || t.setting || 'as established in the opening batch'}\nOutput language for dialogue/narration: ${lang}${nameChangesText}\n\nEstablished look — reuse exactly:\nStyle: ${job.styleBlock.description}\nWorld: ${t.environment || 'infer from earlier scenes'}\nColor grade: ${t.colorGrade || '—'}\nCharacters (do not invent new named characters):\n${job.styleBlock.characters.map(c => `- ${c.name} (${c.role}): ${c.description}${c.faceSignature ? ` FACE: ${c.faceSignature}` : ''}${c.visualTag ? ` VISUAL TAG: ${c.visualTag}` : ''}`).join('\n')}${Array.isArray(job.styleBlock.products) && job.styleBlock.products.length ? `\n\nProducts — reuse these exact descriptions:\n${job.styleBlock.products.map(p => `- ${p.name}: ${p.description}`).join('\n')}` : ''}\n\nSource beats:\n${(t.sourceBeats || []).map((b,i) => `${i+1}. ${b}`).join('\n') || '(none recorded)'}\n${outline ? `\nFULL OUTLINE (the whole video, for foreshadowing and payoff):\n${outline.map(fmtRow).join('\n')}\n\nTHIS BATCH'S ROWS — write exactly these ${rows.length} row(s) as exactly ${rows.length} scene(s), in order:\n${rows.map(r => fmtRow(r) + arcRowSuffix(r) + youNote(r)).join('\n')}\n${isFinalBatch ? (isHowToJob() ? 'This batch contains the final rows of the plan — land the breakthrough, the ironic aftermath and the present day, then end the story on the specific open question about its future (Part 7).' : isWokeUpJob() ? 'This batch contains the final rows of the plan — close the day through what you do, see and feel (callbacks, changed behaviour, a last image). No narration line may state a lesson, advice or general truth about what the day meant.' : 'This batch contains the final rows of the plan — land the Payoff with real weight and close the video.') : 'End this batch on a small hook that pulls into the next row.'}\n` : ''}${retentionBatchNote(rows)}${dangerBatchNote(rows)}${arcBatchNote(rows, outline)}\nALREADY WRITTEN — never repeat any of these moments, actions, or lines:\n${writtenScenesLog() || '(none)'}${narrationMemoryNote()}\n\nThe previous scene ended at ${formatTime(lastEndSeconds)}. Its imagePrompt (your first new imagePrompt must look clearly different):\n"${lastScene ? lastScene.imagePrompt : 'opening of the video'}"\n\nIts action (continue from it if the next row stays in the same place):\n"${lastScene ? lastScene.videoAudioPrompt : 'opening of the video'}"\n${job.totalSeconds ? `\nTotal video length target: ${job.totalSeconds}s.` : ''}`;
+    const userPrompt = `Source material (a premise being retold originally):\n${sourceTextForPrompt}\n\n${job.currentTopic ? (isWokeUpAngle(job.currentTopic) ? wokeUpAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (strangerArc() ? `\nStranger arc (follow it): ${JSON.stringify(strangerArc())}` : '') + (t.filmLook ? `\nFilm look (follow it): ${JSON.stringify(t.filmLook)}` : '') + (detectNarrativeVoice(activeTopic()) !== 'wokeup' ? '\n' + wokeUpRule(true) : '') : isHowToAngle(job.currentTopic) ? howToAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (detectNarrativeVoice(activeTopic()) !== 'howto' ? '\n' + howToRule(true) : '') : (job.source === job.currentTopic ? 'The source above is the TOPIC of the video.' : `Retelling angle (secondary — a stylistic twist only): ${job.currentTopic}`) + wokeUpNotesLine(t)) : `No retelling angle given — follow the source material's own story directly.${wokeUpNotesLine(t)}`}\nCharacter / render style: ${styleLabelFor(job.characterStyle, job.customStyle)}\nStory setting / cultural context: ${job.setting || t.setting || 'as established in the opening batch'}\nOutput language for dialogue/narration: ${lang}${nameChangesText}\n\nEstablished look — reuse exactly:\nStyle: ${job.styleBlock.description}\nWorld: ${t.environment || 'infer from earlier scenes'}\nColor grade: ${t.colorGrade || '—'}\nCharacters (do not invent new named characters):\n${job.styleBlock.characters.map(c => `- ${c.name} (${c.role}): ${c.description}${c.faceSignature ? ` FACE: ${c.faceSignature}` : ''}${c.visualTag ? ` VISUAL TAG: ${c.visualTag}` : ''}`).join('\n')}${Array.isArray(job.styleBlock.products) && job.styleBlock.products.length ? `\n\nProducts — reuse these exact descriptions:\n${job.styleBlock.products.map(p => `- ${p.name}: ${p.description}`).join('\n')}` : ''}\n\nSource beats:\n${(t.sourceBeats || []).map((b,i) => `${i+1}. ${b}`).join('\n') || '(none recorded)'}\n${outline ? `\nFULL OUTLINE (the whole video, for foreshadowing and payoff):\n${outline.map(fmtRow).join('\n')}\n\nTHIS BATCH'S ROWS — write exactly these ${rows.length} row(s) as exactly ${rows.length} scene(s), in order:\n${rows.map(r => fmtRow(r) + storyRowNote(r) + arcRowSuffix(r) + youNote(r)).join('\n')}\n${isFinalBatch ? (isHowToJob() ? 'This batch contains the final rows of the plan — land the breakthrough, the ironic aftermath and the present day, then end the story on the specific open question about its future (Part 7).' : isWokeUpJob() ? 'This batch contains the final rows of the plan — close the day through what you do, see and feel (callbacks, changed behaviour, a last image). No narration line may state a lesson, advice or general truth about what the day meant.' : 'This batch contains the final rows of the plan — land the Payoff with real weight and close the video.') : 'End this batch on a small hook that pulls into the next row.'}\n` : ''}${storyBatchNote(rows)}${retentionBatchNote(rows)}${dangerBatchNote(rows)}${arcBatchNote(rows, outline)}\nALREADY WRITTEN — never repeat any of these moments, actions, or lines:\n${writtenScenesLog() || '(none)'}${narrationMemoryNote()}\n\nThe previous scene ended at ${formatTime(lastEndSeconds)}. Its imagePrompt (your first new imagePrompt must look clearly different):\n"${lastScene ? lastScene.imagePrompt : 'opening of the video'}"\n\nIts action (continue from it if the next row stays in the same place):\n"${lastScene ? lastScene.videoAudioPrompt : 'opening of the video'}"\n${job.totalSeconds ? `\nTotal video length target: ${job.totalSeconds}s.` : ''}`;
+
+    ruleJob = null;
 
     let raw;
     try{
@@ -4372,6 +5000,7 @@ async function continueScript(){
     // Pin each new scene to its planned row; drop malformed scenes, duplicate
     // rows and rows that weren't asked for.
     if(rows) newScenes = acceptRowScenes(newScenes, rows);
+    newScenes.forEach(stampStoryMeta);
     return newScenes;
     };
 
@@ -4413,9 +5042,25 @@ async function continueScript(){
         showToast(`${n0} clip(s) still have no spoken line — use "Write all missing lines" in Story quality`);
       }
     }
-    // Period scenes: background people written in modern clothes are rewritten (max 5 per batch).
+    // Automatic clip fixes share ONE limit per batch and touch a clip only once, so they can't undo each
+    // other or multiply the cost. Whatever is left is listed in Story quality with a button.
+    const AUTO_FIX_MAX = 5, fixedClips = new Set();
+    const newRows = new Set((batchRows || []).map(r => r.row));
+    const isNew = n => { const c = (job.scenes || []).find(s => +s.sceneNumber === +n); return !!c && (!batchRows || newRows.has(+c.outlineRow)); };
+    const takeFixes = list => list.filter(n => isNew(n) && !fixedClips.has(+n)).slice(0, Math.max(0, AUTO_FIX_MAX - fixedClips.size)).map(n => { fixedClips.add(+n); return n; });
+    // Rows planned as a thing (detail, document, map…) that came back as a person are redone.
     if(added){
-      const mc = modernClothingClips().slice(0, 5);
+      const things = (job.scenes || []).filter(s => batchRows && batchRows.some(r => r.row === +s.outlineRow) && sceneCast(s).length && !s.dialogue && ['place'].concat(OBJECT_VISUALS).includes(sceneVisual(s))).filter(s => takeFixes([s.sceneNumber]).length);
+      let fixedD = 0;
+      for(const s of things){
+        if(ac.signal.aborted) break;
+        try{ const r = await makeDetailShot(s.sceneNumber, { auto: true, signal: ac.signal }); if(r && !r.error) fixedD++; }catch(e){ if(e && e.name === 'AbortError') throw e; console.warn('[Generator] Detail shot failed:', e); }
+      }
+      if(fixedD) showToast(`${fixedD} clip${fixedD > 1 ? 's' : ''} changed from a person to the planned detail / document / map`);
+    }
+    // Period scenes: background people written in modern clothes are rewritten (within the shared limit).
+    if(added){
+      const mc = takeFixes(modernClothingClips());
       let fixedC = 0;
       for(const c of mc){
         if(ac.signal.aborted) break;
@@ -4425,16 +5070,15 @@ async function continueScript(){
     }
     // What If You Woke Up: voice-over lines that repeat earlier ones are rewritten together in one request.
     if(added && isWokeUpJob() && !ac.signal.aborted){
-      const newClips = new Set((job.scenes || []).slice(-added).map(s => +s.sceneNumber));
-      const loop = loopingNarration().filter(x => newClips.has(+x.clip));
+      const loop = loopingNarration().filter(x => isNew(x.clip));
       if(loop.length){
         try{ const r = await rewriteNarration(loop.map(x => x.clip), { auto: true, signal: ac.signal }); if(r && !r.error) showToast(`Rewrote ${loop.length} repetitive narration line${loop.length > 1 ? 's' : ''}`); }
         catch(e){ if(e && e.name === 'AbortError') throw e; console.warn('[Generator] Narration rewrite failed:', e); }
       }
     }
-    // What If You Woke Up: a calm face or people ignoring the stranger in the early acts is rewritten (max 5 per batch).
+    // What If You Woke Up: a calm face or people ignoring the stranger in the early acts is rewritten (within the shared limit).
     if(added && isWokeUpJob()){
-      const flat = flatReactionClips().slice(0, 5);
+      const flat = takeFixes(flatReactionClips().map(x => x.clip)).map(clip => ({ clip }));
       let fixedR = 0;
       for(const x of flat){
         if(ac.signal.aborted) break;
@@ -4444,7 +5088,7 @@ async function continueScript(){
     }
     // What If You Woke Up: a line near the end that states the moral is rewritten to show it instead.
     if(added && isWokeUpJob()){
-      const moral = wokeUpMoralClips().slice(0, 4);
+      const moral = takeFixes(wokeUpMoralClips());
       let fixed = 0;
       for(const c of moral){
         if(ac.signal.aborted) break;
@@ -4456,6 +5100,7 @@ async function continueScript(){
     if(e && e.name === 'AbortError') showToast('Cancelled — scenes already written are kept. The AI provider may still finish (and bill) the request it had started.');
     else showToast('Could not generate next batch: ' + e.message);
   }finally{
+    ruleJob = null;
     busy.delete('continue');
     busyLabels.continue = null;
     if(activeAbort === ac) activeAbort = null;
@@ -4994,7 +5639,7 @@ function snapshotParts(scope){
   const parts = {};
   const t = job.treatment || {};
   if(scope.plan){
-    parts.plan = clonePlan({ outline: t.outline || null, retentionMap: t.retentionMap || null, storySpine: t.storySpine || null, nameChanges: t.nameChanges || [], spineAccepted: t.spineAccepted || [], logline: t.logline || null, sourceBeats: t.sourceBeats || null, narratorVoice: t.narratorVoice || null });
+    parts.plan = clonePlan({ outline: t.outline || null, retentionMap: t.retentionMap || null, storySpine: t.storySpine || null, storyMode: t.storyMode || null, storyArchitecture: t.storyArchitecture || null, dangerLine: t.dangerLine || null, nameChanges: t.nameChanges || [], spineAccepted: t.spineAccepted || [], logline: t.logline || null, sourceBeats: t.sourceBeats || null, narratorVoice: t.narratorVoice || null });
     parts.characters = clonePlan((job.styleBlock && job.styleBlock.characters) || []);
     parts.thumbnail = clonePlan(job.thumbnail || null);
   }
@@ -5147,7 +5792,7 @@ async function restoreVersion(id){
     const t = job.treatment;
     const pl = clonePlan(P.plan);
     t.outline = pl.outline; t.retentionMap = pl.retentionMap; t.storySpine = pl.storySpine; t.nameChanges = pl.nameChanges || []; t.spineAccepted = pl.spineAccepted || [];
-    ['logline', 'sourceBeats', 'narratorVoice'].forEach(k => { if(pl[k] != null) t[k] = pl[k]; });
+    ['logline', 'sourceBeats', 'narratorVoice', 'storyMode', 'storyArchitecture', 'dangerLine'].forEach(k => { if(pl[k] != null) t[k] = pl[k]; });
     if(job.styleBlock && P.characters) job.styleBlock.characters = clonePlan(P.characters);
     if(P.thumbnail) job.thumbnail = clonePlan(P.thumbnail);
   }
@@ -5338,6 +5983,8 @@ const Q_RULES = [
   { re: /^Rows that look almost the same/, cat: 'structure', level: 'warn', why: 'Repeated beats feel like padding.', fix: 'Make each of those rows show something new.', action: 'planfix' },
   { re: /^Too long in one place/, cat: 'structure', level: 'warn', why: 'Too many rows in one location look static on screen.', fix: 'Cut waiting rows or intercut with another place.', action: 'planfix' },
   { re: /^Stalling/, cat: 'structure', level: 'warn', why: 'Back-to-back reaction rows feel like the story stopped.', fix: 'Keep at most 2 and replace the rest with a turn or new evidence.', action: 'planfix' },
+  { re: /^Story mode —/, cat: 'structure', level: 'warn', why: 'The storytelling mode decides how the story builds and pays off; when the plan leaves it, the video becomes a row of separate scenes.', fix: 'Repair the plan so it follows its storytelling mode.', action: 'planfix' },
+  { re: /^Visual mix —/, cat: 'production', level: 'warn', why: 'When every picture is a person, facts, methods and places stay unclear — and the video looks the same all the way through.', fix: 'Turn some rows into details, documents, maps, diagrams or places.', action: 'planfix' },
   { re: /^Chronicle check —/, cat: 'structure', level: 'warn', why: 'A How To Do Everything video works when every era is its own chapter with the right time, place and people, and the story builds to the final breakthrough and an open question.', fix: 'Repair the plan so the chronicle structure is complete.', action: 'planfix' },
   { re: /^World balance — no suspense/, cat: 'retention', level: 'warn', why: 'Without a danger that grows and beliefs that flip, the video is a tour — viewers have no reason to stay.', fix: 'Add danger steps and twists to the plan (the threat gets worse, something believed turns out false).', action: 'planfix' },
   { re: /^World balance — (?:calm wake-up|fear disappears)/, cat: 'emotion', level: 'warn', why: 'A viewer only believes the premise if you react the way they would — with fear.', fix: 'Show shock, denial and panic in the early rows before you start to cope.', action: 'planfix' },
@@ -5456,6 +6103,10 @@ function qualityFindings(){
     const named = namedPov.length ? nar.filter(s => namedPov.some(n => new RegExp('\\b' + n + '\\b', 'i').test(s.narrationLine))).map(s => s.sceneNumber) : [];
     if(named.length || (nar.length >= 4 && third.length > nar.length * 0.3)) add({ key: `pov:${qHash(named.concat(third).join(','))}`, category: 'narration', level: 'warn', text: `Narration leaves the "you" perspective in clip${named.concat(third).length > 1 ? 's' : ''} ${[...new Set(named.concat(third))].slice(0, 10).join(', ')}.`, rows: [], clips: [...new Set(named.concat(third))].slice(0, 10), sources: ['Narration check'], panel: null, why: 'What If You Woke Up only works when the viewer is "you" all the way through — a named or third-person hero breaks the immersion.', fix: 'Rewrite those lines in second person ("you …"), without a name.', action: { type: 'gotoClip' } });
   }
+  repeatedSettingClips().slice(0, 8).forEach(x => add({ key: `env:${x.clip}:${x.like}`, category: 'originality', level: 'warn', text: `Clip ${x.clip} describes the same surroundings as clip ${x.like}.`, rows: [], clips: [x.clip, x.like], sources: ['Picture check'], panel: null, why: 'The same description again makes the story look as if it is standing still.', fix: 'Write a different picture for this clip.', action: { type: 'regen', clip: x.clip } }));
+  // Too many pictures of people.
+  { const ch = characterHeavyClips();
+    if(ch.length) add({ key: `mix:${qHash(ch.join(','))}`, category: 'production', level: 'warn', text: `Too many pictures of people: clip${ch.length > 1 ? 's' : ''} ${ch.slice(0, 20).join(', ')} would explain more as a detail, document, map, diagram or place.`, rows: [], clips: ch, sources: ['Picture check'], panel: null, why: 'When every picture shows the character, facts, methods and places stay unclear and the video looks the same all the way through.', fix: 'Change the pictures of these clips (up to 10 at a time; one AI request per clip). The voice-over stays the same; generate their images again afterwards.', action: { type: 'detailFix', clips: ch.slice(0, 10) } }); }
   // Modern clothing written into a period scene (usually on background people).
   { const mc = modernClothingClips();
     if(mc.length) add({ key: `modern:${qHash(mc.join(','))}`, category: 'production', level: 'warn', text: `Modern clothing in the prompts of clip${mc.length > 1 ? 's' : ''} ${mc.slice(0, 10).join(', ')}.`, rows: [], clips: mc.slice(0, 10), sources: ['Period check'], panel: null, why: 'People in modern clothes in a period scene break the illusion immediately — usually it is the background crowd.', fix: 'Rewrite those clips so everyone wears clothing of the scene\'s time and place.', action: { type: 'periodFix', clip: mc[0] } }); }
@@ -5477,11 +6128,9 @@ function qualityFindings(){
       add({ key: `mono:${qHash(cl.join(','))}`, category: 'production', level: 'warn', text: `Flat camera work: three clips in a row use the same shot size, ending at clip${cl.length > 1 ? 's' : ''} ${cl.slice(0, 20).join(', ')}.`, rows: [], clips: cl, sources: ['Shot check'], panel: null, why: 'Films change distance all the time — wide for the place, close for the feeling. The same framing again and again looks like a slideshow.', fix: 'Restage these clips with a different shot size (up to 10 at a time; one small AI request per clip). Generate their images again afterwards.', action: { type: 'shotFix', clips: cl.slice(0, 10) } });
     }
     const TEASER = /\b(you(?:'re| are) about to (?:discover|find out|learn|see)|what happens next|will change everything|you won'?t believe|this is where (?:things|it) gets? interesting|little do(?:es)? you know|the real surprise|but that'?s not all|stay with me|keep watching)\b/i;
-    const MORAL_LINE = WOKEUP_MORAL_RE;
     const teasers = scenes.filter(s => TEASER.test(String(s.narrationLine || s.dialogue || ''))).map(s => s.sceneNumber);
     if(teasers.length) add({ key: `teaser:${qHash(teasers.join(','))}`, category: 'narration', level: 'warn', text: `Artificial teaser lines in clip${teasers.length > 1 ? 's' : ''} ${teasers.slice(0, 10).join(', ')}.`, rows: [], clips: teasers.slice(0, 10), sources: ['Narration check'], panel: null, why: 'Phrases like "what happens next will change everything" sound like a YouTube template and break the lived-in feeling.', fix: 'Let the situation itself create the curiosity — rewrite those lines.', action: { type: 'gotoClip' } });
-    const from = Math.floor(scenes.length * 0.8);
-    const preach = scenes.filter((s, i) => (i >= from || /outro/i.test(s.beat || '')) && MORAL_LINE.test(String(s.narrationLine || s.dialogue || ''))).map(s => s.sceneNumber);
+    const preach = wokeUpMoralClips();
     if(preach.length) add({ key: `moral:${qHash(preach.join(','))}`, category: 'narration', level: 'warn', text: `The ending states a lesson in clip${preach.length > 1 ? 's' : ''} ${preach.slice(0, 10).join(', ')}.`, rows: [], clips: preach.slice(0, 10), sources: ['Narration check'], panel: null, why: 'A spoken moral turns the ending into a speech; the change lands harder when the viewer sees it.', fix: 'Show the change with an action, an image or a callback instead of saying the lesson.', action: { type: 'gotoClip' } });
   }
   if(!isSilentJob()){
@@ -5553,7 +6202,7 @@ let qualityBusy = null;
 const Q_ACTION_INFO = {
   planfix: { label: 'Fix in plan', cost: 'ai' }, plancheck: { label: 'Run plan check', cost: 'ai' }, openloops: { label: 'Fix open-loop gaps', cost: 'ai' },
   hintclip: { label: 'Rewrite clip line', cost: 'ai' }, openerclip: { label: 'Rewrite opening line', cost: 'ai' }, rewriteSafe: { label: 'Rewrite clip safely', cost: 'ai' },
-  simplify: { label: 'Simplify this clip', cost: 'ai' }, regen: { label: 'Generate again', cost: 'ai' }, writeMissing: { label: 'Write missing row', cost: 'ai' }, periodFix: { label: 'Fix clothing in this clip', cost: 'ai' }, fillLine: { label: 'Write line', cost: 'ai' }, narrationFix: { label: 'Rewrite these lines', cost: 'ai' }, shotFix: { label: 'Vary the shots', cost: 'ai' }, reactionFix: { label: 'Add fear & reactions', cost: 'ai' },
+  simplify: { label: 'Simplify this clip', cost: 'ai' }, regen: { label: 'Generate again', cost: 'ai' }, writeMissing: { label: 'Write missing row', cost: 'ai' }, periodFix: { label: 'Fix clothing in this clip', cost: 'ai' }, fillLine: { label: 'Write line', cost: 'ai' }, detailFix: { label: 'Show the thing instead', cost: 'ai' }, narrationFix: { label: 'Rewrite these lines', cost: 'ai' }, shotFix: { label: 'Vary the shots', cost: 'ai' }, reactionFix: { label: 'Add fear & reactions', cost: 'ai' },
   aiToggle: { label: 'Turn AI disclosure on', cost: 'free', recheck: true }, thumb: { label: 'Open thumbnail', cost: 'free', nav: true },
   char: { label: 'Open character card', cost: 'free', nav: true }, gotoClip: { label: 'Go to clip', cost: 'free', nav: true }
 };
@@ -5617,6 +6266,7 @@ async function qualityActionRun(f){
     case 'simplify': await simplifyHardLines(a.clip); return {};
     case 'regen': { const i = sceneIdx(a.clip); if(i < 0) return { error: 'clip not found' }; await regenerateScene(i); return {}; }
     case 'writeMissing': await continueScript(); return {};
+    case 'detailFix': return makeDetailShots(a.clips || []);
     case 'narrationFix': return rewriteNarration(a.clips || []);
     case 'shotFix': return fixMonotoneShots(a.clips || []);
     case 'reactionFix': return fixFlatReactions(a.clips || []);
@@ -5665,11 +6315,12 @@ async function fixOnePlanProblem(f){
   if(isWokeUpJob() && job.treatment.throughline) base.throughline = clonePlan(job.treatment.throughline);
   if(isWokeUpJob() && job.treatment.endingPlan) base.endingPlan = clonePlan(job.treatment.endingPlan);
   if(isWokeUpJob() && job.treatment.dangerLine) base.dangerLine = clonePlan(job.treatment.dangerLine);
+  if(jobStoryMode() && storyArch()) base.storyArchitecture = clonePlan(storyArch());
   const beforeA = auditPlanCandidate(base);
   const problem = (f.action && f.action.fullText) || f.text;
   const cand = await repairPlanCandidate(base, [problem], locked, null, { single: true });
   const afterA = auditPlanCandidate(cand);
-  const changed = JSON.stringify(cand.outline) !== JSON.stringify(base.outline) || JSON.stringify(cand.spine || null) !== JSON.stringify(base.spine || null) || (cand.renames || []).length > 0 || JSON.stringify(cand.retentionMap || null) !== JSON.stringify(base.retentionMap || null);
+  const changed = JSON.stringify(cand.outline) !== JSON.stringify(base.outline) || JSON.stringify(cand.spine || null) !== JSON.stringify(base.spine || null) || (cand.renames || []).length > 0 || JSON.stringify(cand.retentionMap || null) !== JSON.stringify(base.retentionMap || null) || JSON.stringify(cand.storyArchitecture || null) !== JSON.stringify(base.storyArchitecture || null);
   if(!changed) return { rejected: true, detail: 'the AI returned the plan unchanged' };
   const inAudit = beforeA.warns.includes(f.text) || beforeA.warns.includes(problem);
   const stillW = inAudit ? afterA.warns.find(w => qSig(w) === qSig(problem) || qSig(w) === qSig(f.text)) : null;
@@ -5847,12 +6498,13 @@ function applyPlanWinner(win){
   if(win.throughline) job.treatment.throughline = win.throughline;
   if(win.endingPlan) job.treatment.endingPlan = win.endingPlan;
   if(win.dangerLine) job.treatment.dangerLine = win.dangerLine;
+  if(win.storyArchitecture) job.treatment.storyArchitecture = win.storyArchitecture;
   if(win.retentionMap) job.treatment.retentionMap = win.retentionMap;
   if(win.spine) job.treatment.storySpine = win.spine;
   if(job.styleBlock) job.styleBlock.characters = win.characters;
   if(win.renames && win.renames.length){
     job.thumbnail = applyNameChanges(job.thumbnail, win.renames);
-    ['logline', 'sourceBeats', 'narratorVoice'].forEach(k => { if(job.treatment[k] != null) job.treatment[k] = applyNameChanges({ v: job.treatment[k] }, win.renames).v; });
+    ['logline', 'sourceBeats', 'narratorVoice', 'storyMode', 'storyArchitecture', 'dangerLine'].forEach(k => { if(job.treatment[k] != null) job.treatment[k] = applyNameChanges({ v: job.treatment[k] }, win.renames).v; });
     job.treatment.nameChanges = (job.treatment.nameChanges || []).concat(win.renames);
   }
 }
@@ -6022,7 +6674,7 @@ function storyEditorBlock(){
   return `
 AI STORY EDITOR — ALSO DO THIS. Critique THIS story on its own terms — its genre, tone and the emotional experience it is going for. Do not push it toward a formula or make it resemble other stories. Look for: predictability (the twist or ending is obvious too early), sudden or unearned character changes, unnecessary exposition, weak transitions between rows, an unearned climax (not caused by the hero's own meaningful choice), a weak or unsatisfying ending, inconsistent character motivation, flat emotional impact, a lesson that is preached instead of shown, and anything incoherent.
 Report ONLY real problems (0-6, most serious first) in "editorFindings": [{"issue": "predictability"|"character-change"|"exposition"|"transition"|"climax"|"ending"|"motivation"|"emotion"|"preachy"|"coherence", "rows": [row numbers], "severity": "high"|"medium"|"low", "why": string (one sentence, specific to this story), "fix": string (one sentence)}], and "editorVerdict": one sentence on what already works and what matters most.
-Then fix the high and medium findings in the plan with the smallest possible changes; leave low ones as notes. If the plan is already strong, return it UNCHANGED with an empty editorFindings list — never rewrite a story just to change it.` + (isWokeUpJob() ? WOKEUP_EDITOR_NOTE : '');
+Then fix the high and medium findings in the plan with the smallest possible changes; leave low ones as notes. If the plan is already strong, return it UNCHANGED with an empty editorFindings list — never rewrite a story just to change it.` + (isWokeUpJob() ? WOKEUP_EDITOR_NOTE : '') + storyModeEditorNote();
 }
 const WOKEUP_EDITOR_NOTE = `
 WHAT IF YOU WOKE UP — ALSO CHECK, using judgement the automatic checks don't have: (1) a SECONDARY STORYLINE — one subject that keeps coming back across different experiences under different names (e.g. a fountain, then a drain, a channel, a basin: all one subject) without substantially new value each time → issue "coherence"; (2) a FORMULA — the same mistake → correction → second try → success → reward rhythm repeating, or every stop ending in a lesson → issue "predictability"; (3) a LOOSE END — a need or worry the story raises (somewhere safe to sleep, a debt, someone who might return) that is later forgotten → issue "coherence"; (4) a STATED MORAL — any planned line that sums up the day as a general truth or advice → issue "preachy"; (5) a LECTURE or GUIDED TOUR — people explaining, or moving place to place just to introduce the next topic → issue "exposition"; (6) an UNREAL ARRIVAL — You wake up calm or merely curious, the fear disappears after a row or two, or the locals treat a strangely dressed, frightened newcomer as a normal neighbour or trust You at once → issue "coherence", severity high; (7) NO SUSPENSE or LOOPING — rows that could swap places, the same kind of moment again (staring, walking, trying), a threat that does not get worse, twists that surprise nobody or were not prepared → issue "predictability", severity high. The planned dangerLine itself is not a secondary storyline. Fix high and medium ones with small changes: compress the extra returns, let some experiences end without a lesson or reward, resolve or deliberately leave open each need, and show change instead of saying it.`;
@@ -6397,6 +7049,7 @@ function migrateJob(j){
   if(!j.styleBlock || typeof j.styleBlock !== 'object') j.styleBlock = { characters: [], products: [] };
   if(!Array.isArray(j.styleBlock.characters)) j.styleBlock.characters = [];
   if(!Array.isArray(j.styleBlock.products)) j.styleBlock.products = [];
+  if(!j.storyModeSetting) j.storyModeSetting = 'auto'; // made before storytelling modes: the plan stays as it is
   return j;
 }
 
@@ -6831,7 +7484,8 @@ function fullImagePrompt(scene){
   const face = faceLockLine(scene);
   const frame = frameLockLine(scene, true);
   const neg = styleNegative();
-  let out = withStyleHeader(base);
+  const thing = isObjectScene(scene);
+  let out = withStyleHeader(base, thing, scene);
   if(face) out += ` ${endSentence(face)}`;
   if(frame) out += ` ${frame}`;
   const wardrobe = periodWardrobeLine(scene);
@@ -6840,10 +7494,13 @@ function fullImagePrompt(scene){
   if(perf) out += ` ${perf}`;
   const film = filmLookLine(scene, false);
   if(film) out += ` ${film}`;
-  out += ' This is the opening frame of the shot: characters in their starting pose, just before the action begins.';
+  out += thing ? ' This is the opening frame of an insert shot: the object or place itself is the only subject.'
+    : sceneCast(scene).length ? ' This is the opening frame of the shot: characters in their starting pose, just before the action begins.'
+    : ' This is the opening frame of the shot, just before the action begins.';
   if(neg) out += ` ${neg}.`;
   const refUse = referenceUseLine(scene);
   if(refUse) out = `${refUse} ${out}`;
+  if(thing) return `${out.trim()} [Negative] ${objectNegative(scene)}`;
   const pn = periodNegative(scene);
   return withFaceNegative(out) + (pn ? `, ${pn}` : '');
 }
@@ -6887,7 +7544,7 @@ ${speechRule}
 Each prompt under ~140 words.`;
     const user = `Scene ${scene.sceneNumber}${scene.beat ? ` (${scene.beat})` : ''}, ${scene.durationSeconds || 8}s.${scene.shotType ? ` Previous shot: ${scene.shotType}, ${scene.cameraMovement || ''}.` : ''}
 Cast in this scene:
-${castLines(cast) || '- none (non-human subject — do not add any person)'}${youOutfitLine(scene) ? `\nCLOTHING IN THIS SCENE (wins over the cast list): ${youOutfitLine(scene)}` : ''}${strangerPerformanceLine(scene, false) ? `\nPERFORMANCE — must be clearly visible in both prompts: ${strangerPerformanceLine(scene, false)}` : ''}${filmLookLine(scene, false) ? `\nFILM LOOK: ${filmLookLine(scene, false)}` : ''}
+${castLines(cast) || '- none (non-human subject — do not add any person)'}${youOutfitLine(scene) ? `\nCLOTHING IN THIS SCENE (wins over the cast list): ${youOutfitLine(scene)}` : ''}${strangerPerformanceLine(scene, false) ? `\nPERFORMANCE — must be clearly visible in both prompts: ${strangerPerformanceLine(scene, false)}` : ''}${filmLookLine(scene, false) ? `\nFILM LOOK: ${filmLookLine(scene, false)}` : ''}${scene.storyMeta ? `\nSTORY JOB OF THIS CLIP (keep it clear in the picture): ${scene.storyMeta.characterChange || scene.storyMeta.scenePurpose}` : ''}
 
 CURRENT imagePrompt (the user did not like the image — make a different one):
 ${scene.imagePrompt}
@@ -6918,6 +7575,7 @@ async function undoSceneRegen(idx){
   scene.imagePrompt = prev.imagePrompt;
   scene.videoAudioPrompt = prev.videoAudioPrompt;
   if(prev.blocking) scene.blocking = prev.blocking;
+  ['charactersInScene', 'speaker', 'visual', 'shotType', 'cameraMovement', 'lens', 'lighting'].forEach(k => { if(k in prev){ if(prev[k] == null) delete scene[k]; else scene[k] = prev[k]; } });
   await saveJobToStorage(true);
   renderResults();
   showToast(`Scene ${scene.sceneNumber}: previous prompts restored`);
@@ -7029,13 +7687,14 @@ function fullVideoAudioPrompt(scene){
   // "…on the left on the left" when the model already wrote the position after the name
   prompt = prompt.replace(/\b(on the (?:left|right|center))(?:\s+on the (?:left|right|center))+/gi, '$1');
   // The style header is added below — drop a copy the model already wrote at the start.
-  const tag = jobStyleSpec().tag;
+  const thing = isObjectScene(scene);
+  const tag = thing ? objectStyleTag() : jobStyleSpec().tag;
   if(tag && prompt.toLowerCase().startsWith(tag.toLowerCase())) prompt = prompt.slice(tag.length).replace(/^[\s.,]+/, '');
   else if(tag){
     const short = tag.split(',').slice(0, 2).join(',').trim().toLowerCase();
     if(short.length > 10 && prompt.toLowerCase().startsWith(short)){ const dot = prompt.indexOf('.'); if(dot > -1 && dot < tag.length + 40) prompt = prompt.slice(dot + 1).trim(); }
   }
-  if(!line) prompt = `${endSentence(prompt)} Nobody speaks on screen.`;
+  if(!line && !thing) prompt = `${endSentence(prompt)} Nobody speaks on screen.`;
 
   if(line){
     const who = speaker && cast.includes(speaker) ? characterDescriptor(speaker, scene) : (speaker ? nameToDescriptor(speaker, scene) : 'the character');
@@ -7047,7 +7706,7 @@ function fullVideoAudioPrompt(scene){
 
   const frame = frameLockLine(scene, false);
   if(frame) prompt = `${endSentence(prompt)} ${frame}`;
-  prompt = `${endSentence(prompt)} Start exactly from the provided starting image — same characters, positions, poses, props, background, and framing; no new characters appear.`;
+  prompt = thing ? `${endSentence(prompt)} Start exactly from the provided starting image — same objects, background and framing; no person enters the frame${/\bhands?\b/i.test(prompt) ? ' except the hand' : ''}.` : `${endSentence(prompt)} Start exactly from the provided starting image — same characters, positions, poses, props, background, and framing; no new characters appear.`;
   const pv = periodVideoLine(scene);
   if(pv) prompt = `${endSentence(prompt)} ${pv}`;
   const perf = strangerPerformanceLine(scene, true);
@@ -7055,7 +7714,7 @@ function fullVideoAudioPrompt(scene){
   const film = filmLookLine(scene, true);
   if(film) prompt = `${endSentence(prompt)} ${film}`;
 
-  return `${sceneTag(scene)} ${withStyleHeader(prompt)} ${videoNegativeLine(scene, !!line)}.`;
+  return `${sceneTag(scene)} ${withStyleHeader(prompt, thing, scene)} ${videoNegativeLine(scene, !!line)}.`;
 }
 function cap(str){ return str ? str.charAt(0).toUpperCase() + str.slice(1) : str; }
 
@@ -8004,6 +8663,7 @@ function renderResults(){
       <summary><span>🗺️ Scene plan <span class="acc-sub">${Math.min(writtenRow, planRows.length)}/${planRows.length} written · ${planLocations} locations${planExpansion ? ` · ${planExpansion} expanded` : ''}</span></span></summary>
       <div class="acc-body treatment-item">
         ${job.expandMode === 'strict' && job.totalSeconds && planRows.length * 9 < job.totalSeconds - 30 ? `<div class="warn-box">Source-only mode: the source supports ~${formatTime(planRows.length * 9)}, shorter than your ${formatTime(job.totalSeconds)} target. Choose "Expand the story" for a full-length plan.</div>` : ''}
+        ${renderStoryModeCard()}
         ${planRows.map(r => `<div class="plan-row ${r.row <= writtenRow ? 'written' : ''}" id="plan-row-${r.row}"><span class="plan-n">${r.row}</span><span class="plan-kind ${r.kind}">${r.kind === 'expansion' ? 'EXP' : r.kind === 'outro' ? 'OUT' : 'SRC'}</span><span><b>${escHtml(r.location)}</b> · ${escHtml(r.summary)}</span></div>`).join('')}
         <div class="hint">SRC = from your source · EXP = planned expansion · OUT = closing outro. Written rows are dimmed.</div>
       </div>
@@ -8179,6 +8839,7 @@ function renderResults(){
           <div class="btn-row" style="margin-bottom:14px;">
             <button class="btn btn-video" onclick='copyImagePrompt(job.scenes[${idx}])'>Copy Image Prompt</button>
             <button class="btn btn-regen" title="Write a different image + video prompt for this scene only" onclick="regenerateScene(${idx})" ${regenBusy.has('scene-' + scene.sceneNumber) ? 'disabled' : ''}>${regenBusy.has('scene-' + scene.sceneNumber) ? '⏳ Generating…' : '↻ Generate again'}</button>
+            ${sceneCast(scene).length && !scene.dialogue ? `<button class="btn btn-regen" title="Show a detail, document, map, diagram or place instead of the character — the voice-over stays the same" onclick="detailShotClick(${idx})" ${regenBusy.has('scene-' + scene.sceneNumber) ? 'disabled' : ''}>🔍 Detail shot</button>` : ''}
             ${scene._history && scene._history.length ? `<button class="btn btn-undo" title="Go back to the previous prompts" onclick="undoSceneRegen(${idx})">↩ Undo</button>` : ''}
           </div>
 
