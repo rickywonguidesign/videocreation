@@ -2788,9 +2788,9 @@ function dangerBatchNote(rows){
 function narrationScenes(){ return ((job && job.scenes) || []).filter(s => String(s.narrationLine || '').trim() && !/outro/i.test(s.beat || '')); }
 function lineWords(t){ return String(t || '').toLowerCase().replace(/[’]/g, "'").replace(/[^\p{L}\p{N}'\s]/gu, ' ').split(/\s+/).filter(Boolean); }
 // The last lines in full plus the openings already used — the scene log cuts lines short.
-function narrationMemoryNote(){
+function narrationMemoryNote(rows){
   if(!isWokeUpJob()) return '';
-  const last = narrationScenes().slice(-12);
+  const last = narrationScenes().filter(s => !rows || !rows.length || !(+s.outlineRow > rows[0].row)).slice(-12);
   if(!last.length) return '';
   const open = [...new Set(last.map(s => lineWords(s.narrationLine).slice(0, 2).join(' ')))];
   return `\n\nTHE NARRATION SO FAR (last ${last.length} lines in full — continue this voice, never repeat its ideas, images, feelings or sentence shapes):\n${last.map(s => `${s.sceneNumber}. ${s.narrationLine}`).join('\n')}\nOpenings already used — do not start a line with: ${open.map(o => `"${o}"`).join(', ')}`;
@@ -4812,6 +4812,7 @@ async function generateScript(){
   document.getElementById('errBox').style.display = 'none';
 
   if(!source && (isWokeUpAngle(topic) || isHowToAngle(topic) || isTopicBrief(topic))) source = topic; // "What If You Woke Up in …" is a full brief on its own
+  if(!(minuteVal > 0) && !confirm('Video length is empty, so the AI will plan only a short clip (about 5-12 scenes).\n\nPress OK to continue, or Cancel to enter the minutes first.')) return;
   if(!source){
     showError('Add source material before generating — paste the actual story, transcript, or a detailed description of what happens.');
     return;
@@ -4864,8 +4865,9 @@ async function generateScript(){
 
     const gateOn = (isPlanGateOn() || isWokeUpAngle(topic) || isHowToAngle(topic)) && !!targetSceneCount;
     const planFirstNote = gateOn ? `\nPLAN-FIRST OVERRIDE — this wins over any instruction above to write scenes now: return "scenes": [] (an empty array) in THIS response. Put all the effort into sourceBeats, treatment.outline (every row with a real "purpose"), treatment.retentionMap, styleBlock (characters with clearly different-sounding names) and the thumbnail. The plan will be checked and then the scenes are written in a separate step.` : '';
-    const parsedRaw = sanitizeParsedScenes(await callTask('strategy', systemPrompt + planFirstNote, userPrompt, { signal: genAbort.signal }));
+    const parsedRaw = sanitizeParsedScenes(rescuePlanParts(await callTask('strategy', systemPrompt + planFirstNote, userPrompt, { signal: genAbort.signal })));
     if(genAbort.signal.aborted) throw abortError();
+    if(!parsedRaw || (!parsedRaw.treatment && !(Array.isArray(parsedRaw.scenes) && parsedRaw.scenes.length))) throw new Error('the AI returned no story plan');
     const nameChanges = (parsedRaw.treatment && Array.isArray(parsedRaw.treatment.nameChanges)) ? parsedRaw.treatment.nameChanges : [];
     const parsed = applyNameChanges(parsedRaw, nameChanges);
 
@@ -4907,6 +4909,17 @@ async function generateScript(){
     saveState = { ok: null, at: null, error: null };
     renderSaveChip();
     planSavedThisRun = await saveJobToStorage(true);
+    if(castIsMissing()) await ensureCast({ signal: genAbort.signal, onStatus: m => { const l = document.getElementById('genLabel'); if(l) l.textContent = m; busyLabels.generate = m; } });
+    if(planShortfall()){
+      try{
+        const label = document.getElementById('genLabel');
+        await growPlan({ signal: genAbort.signal, onStatus: m => { if(label) label.textContent = m; busyLabels.generate = m; } });
+        await saveJobToStorage(true);
+      }catch(e){
+        if(e && e.name === 'AbortError') throw e;
+        console.warn('[Generator] Could not extend the short plan:', e);
+      }
+    }
     let gateRan = false;
     if(gateOn && getOutline()){
       job.scenes = []; // scenes are written from the checked plan below
@@ -4985,6 +4998,10 @@ async function continueScript(){
   activeAbort = ac;
   let truncatedSeen = false;
   try{
+    if(castIsMissing()){
+      await ensureCast({ signal: ac.signal, onStatus: m => { busyLabels.continue = m; btn.textContent = m; } });
+      showToast('The missing characters were written from your plan');
+    }
     const outline = getOutline();
     // Rows to write: first any gap an earlier batch left, else the next batch.
     const gapRows = missingWrittenRows();
@@ -5027,7 +5044,7 @@ async function continueScript(){
     const youNote = r => { const yo = youOutfitForRow(r.row); return yo ? ` · You wear: ${yo.text}${yo.phase === 'arrival' ? ' (visibly out of place here)' : ''}` : ''; };
     const t = job.treatment || {};
 
-    const userPrompt = `Source material (a premise being retold originally):\n${sourceTextForPrompt}\n\n${job.currentTopic ? (isWokeUpAngle(job.currentTopic) ? wokeUpAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (strangerArc() ? `\nStranger arc (follow it): ${JSON.stringify(strangerArc())}` : '') + (t.filmLook ? `\nFilm look (follow it): ${JSON.stringify(t.filmLook)}` : '') + (detectNarrativeVoice(activeTopic()) !== 'wokeup' ? '\n' + wokeUpRule(true) : '') : isHowToAngle(job.currentTopic) ? howToAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (detectNarrativeVoice(activeTopic()) !== 'howto' ? '\n' + howToRule(true) : '') : (job.source === job.currentTopic ? 'The source above is the TOPIC of the video.' : `Retelling angle (secondary — a stylistic twist only): ${job.currentTopic}`) + wokeUpNotesLine(t)) : `No retelling angle given — follow the source material's own story directly.${wokeUpNotesLine(t)}`}\nCharacter / render style: ${styleLabelFor(job.characterStyle, job.customStyle)}\nStory setting / cultural context: ${job.setting || t.setting || 'as established in the opening batch'}\nOutput language for dialogue/narration: ${lang}${nameChangesText}\n\nEstablished look — reuse exactly:\nStyle: ${job.styleBlock.description}\nWorld: ${t.environment || 'infer from earlier scenes'}\nColor grade: ${t.colorGrade || '—'}\nCharacters (do not invent new named characters):\n${job.styleBlock.characters.map(c => `- ${c.name} (${c.role}): ${singleLook(c.description)}${c.faceSignature ? ` FACE: ${c.faceSignature}` : ''}${c.visualTag ? ` VISUAL TAG: ${c.visualTag}` : ''}`).join('\n')}${Array.isArray(job.styleBlock.products) && job.styleBlock.products.length ? `\n\nProducts — reuse these exact descriptions:\n${job.styleBlock.products.map(p => `- ${p.name}: ${p.description}`).join('\n')}` : ''}\n\nSource beats:\n${(t.sourceBeats || []).map((b,i) => `${i+1}. ${b}`).join('\n') || '(none recorded)'}\n${outline ? `\nFULL OUTLINE (the whole video, for foreshadowing and payoff):\n${outline.map(fmtRow).join('\n')}\n\nTHIS BATCH'S ROWS — write exactly these ${rows.length} row(s) as exactly ${rows.length} scene(s), in order:\n${rows.map(r => fmtRow(r) + storyRowNote(r) + arcRowSuffix(r) + youNote(r)).join('\n')}\n${isFinalBatch ? (isHowToJob() ? 'This batch contains the final rows of the plan — land the breakthrough, the ironic aftermath and the present day, then end the story on the specific open question about its future (Part 7).' : isWokeUpJob() ? 'This batch contains the final rows of the plan — close the day through what you do, see and feel (callbacks, changed behaviour, a last image). No narration line may state a lesson, advice or general truth about what the day meant.' : 'This batch contains the final rows of the plan — land the Payoff with real weight and close the video.') : 'End this batch on a small hook that pulls into the next row.'}\n` : ''}${storyBatchNote(rows)}${retentionBatchNote(rows)}${dangerBatchNote(rows)}${arcBatchNote(rows, outline)}\nALREADY WRITTEN — never repeat any of these moments, actions, or lines:\n${writtenScenesLog() || '(none)'}${narrationMemoryNote()}\n\nThe previous scene ended at ${formatTime(lastEndSeconds)}. Its imagePrompt (your first new imagePrompt must look clearly different):\n"${lastScene ? lastScene.imagePrompt : 'opening of the video'}"\n\nIts action (continue from it if the next row stays in the same place):\n"${lastScene ? lastScene.videoAudioPrompt : 'opening of the video'}"\n${job.totalSeconds ? `\nTotal video length target: ${job.totalSeconds}s.` : ''}`;
+    const userPrompt = `Source material (a premise being retold originally):\n${sourceTextForPrompt}\n\n${job.currentTopic ? (isWokeUpAngle(job.currentTopic) ? wokeUpAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (strangerArc() ? `\nStranger arc (follow it): ${JSON.stringify(strangerArc())}` : '') + (t.filmLook ? `\nFilm look (follow it): ${JSON.stringify(t.filmLook)}` : '') + (detectNarrativeVoice(activeTopic()) !== 'wokeup' ? '\n' + wokeUpRule(true) : '') : isHowToAngle(job.currentTopic) ? howToAngleLine(job.currentTopic) + wokeUpNotesLine(t) + (detectNarrativeVoice(activeTopic()) !== 'howto' ? '\n' + howToRule(true) : '') : (job.source === job.currentTopic ? 'The source above is the TOPIC of the video.' : `Retelling angle (secondary — a stylistic twist only): ${job.currentTopic}`) + wokeUpNotesLine(t)) : `No retelling angle given — follow the source material's own story directly.${wokeUpNotesLine(t)}`}\nCharacter / render style: ${styleLabelFor(job.characterStyle, job.customStyle)}\nStory setting / cultural context: ${job.setting || t.setting || 'as established in the opening batch'}\nOutput language for dialogue/narration: ${lang}${nameChangesText}\n\nEstablished look — reuse exactly:\nStyle: ${job.styleBlock.description}\nWorld: ${t.environment || 'infer from earlier scenes'}\nColor grade: ${t.colorGrade || '—'}\nCharacters (do not invent new named characters):\n${job.styleBlock.characters.map(c => `- ${c.name} (${c.role}): ${singleLook(c.description)}${c.faceSignature ? ` FACE: ${c.faceSignature}` : ''}${c.visualTag ? ` VISUAL TAG: ${c.visualTag}` : ''}`).join('\n')}${Array.isArray(job.styleBlock.products) && job.styleBlock.products.length ? `\n\nProducts — reuse these exact descriptions:\n${job.styleBlock.products.map(p => `- ${p.name}: ${p.description}`).join('\n')}` : ''}\n\nSource beats:\n${(t.sourceBeats || []).map((b,i) => `${i+1}. ${b}`).join('\n') || '(none recorded)'}\n${outline ? `\nFULL OUTLINE (the whole video, for foreshadowing and payoff):\n${outline.map(fmtRow).join('\n')}\n\nTHIS BATCH'S ROWS — write exactly these ${rows.length} row(s) as exactly ${rows.length} scene(s), in order:\n${rows.map(r => fmtRow(r) + storyRowNote(r) + arcRowSuffix(r) + youNote(r)).join('\n')}\n${isFinalBatch ? (isHowToJob() ? 'This batch contains the final rows of the plan — land the breakthrough, the ironic aftermath and the present day, then end the story on the specific open question about its future (Part 7).' : isWokeUpJob() ? 'This batch contains the final rows of the plan — close the day through what you do, see and feel (callbacks, changed behaviour, a last image). No narration line may state a lesson, advice or general truth about what the day meant.' : 'This batch contains the final rows of the plan — land the Payoff with real weight and close the video.') : 'End this batch on a small hook that pulls into the next row.'}\n` : ''}${storyBatchNote(rows)}${retentionBatchNote(rows)}${dangerBatchNote(rows)}${arcBatchNote(rows, outline)}\nALREADY WRITTEN — never repeat any of these moments, actions, or lines:\n${writtenScenesLog() || '(none)'}${narrationMemoryNote(rows)}${followingSceneNote(rows)}\n\nThe previous scene ended at ${formatTime(lastEndSeconds)}. Its imagePrompt (your first new imagePrompt must look clearly different):\n"${lastScene ? lastScene.imagePrompt : 'opening of the video'}"\n\nIts action (continue from it if the next row stays in the same place):\n"${lastScene ? lastScene.videoAudioPrompt : 'opening of the video'}"\n${job.totalSeconds ? `\nTotal video length target: ${job.totalSeconds}s.` : ''}`;
 
     ruleJob = null;
 
@@ -5170,6 +5187,151 @@ function formatTime(totalSec){
 // A story is complete when the last scene's beat is Payoff/Outro, or the
 // requested length has been reached — either signal disables "Generate next
 // scenes" so it can't loop back over the ending and burn credits.
+// --- Missing parts of the plan reply ----------------------------------------
+// On long plans the AI sometimes leaves out "styleBlock" (look + cast) or puts it in the wrong
+// place. First look for it; if it is really missing, ensureCast() writes only that part.
+function rescuePlanParts(p){
+  if(!p || typeof p !== 'object') return p;
+  const t = p.treatment && typeof p.treatment === 'object' ? p.treatment : null;
+  const obj = x => x && typeof x === 'object' && !Array.isArray(x) ? x : null;
+  let sb = obj(p.styleBlock) || obj(p.style_block) || obj(p.style) || (t && (obj(t.styleBlock) || obj(t.style_block)));
+  sb = sb ? { ...sb } : { description: typeof p.styleBlock === 'string' ? p.styleBlock : '' };
+  if(!Array.isArray(sb.characters) || !sb.characters.length) sb.characters = [p.characters, t && t.characters].find(x => Array.isArray(x) && x.length) || [];
+  sb.characters = sb.characters.filter(c => obj(c) && String(c.name || '').trim());
+  if(!Array.isArray(sb.products)) sb.products = Array.isArray(p.products) ? p.products : [];
+  p.styleBlock = sb;
+  if(!obj(p.thumbnail) && t && obj(t.thumbnail)) p.thumbnail = t.thumbnail;
+  if(!t && Array.isArray(p.outline)) p.treatment = { outline: p.outline, logline: p.logline || '' };
+  return p;
+}
+function castIsMissing(){ const sb = job && job.styleBlock; return !!getOutline() && !job.castChecked && (!sb || !(sb.characters || []).length || !String(sb.description || '').trim()); }
+async function ensureCast(opts){
+  const o = opts || {};
+  if(!castIsMissing()) return false;
+  if(o.onStatus) o.onStatus('Writing the missing characters…');
+  const t = job.treatment, a = storyArch(), wok = isWokeUpJob();
+  let system;
+  ruleJob = job;
+  try{
+    const base = baseSystemPrompt(), from = base.indexOf('"styleBlock": {'), to = base.indexOf('"scenes": [', from);
+    const rules = base.split('\n').filter(l => /^(CHARACTER COUNT RULE|CHARACTER IDENTITY FIELDS RULE|THUMBNAIL RULE)/.test(l)).join('\n');
+    system = `A video plan is finished, but its look and cast are missing. Write ONLY that part. Reply with ONLY a JSON object with "styleBlock" and "thumbnail", shaped like this:\n{\n  ${base.slice(from, to).replace(/,\s*$/, '')}\n}\n${rules}
+CAST: every person who acts or speaks in the plan and appears in more than one row gets an entry, with exactly the name the plan uses; unnamed crowds do not. A story told to "you" has one protagonist named exactly "You", clearly a man or a woman.${wok ? ' You never get a proper name.' : ''} One look per person: one outfit, nothing that changes later, no row numbers. If the plan really has no such person, "characters" is [].` + styleLockRule(job.characterStyle, job.customStyle || '') + settingLockRule(job.setting || '');
+  }finally{ ruleJob = null; }
+  const outfit = (wok && strangerArc() && strangerArc().arrivalOutfit) || (a && a.visitorOutfit) || '';
+  const user = `Story: ${t.logline || job.topic || ''}\nTopic: ${job.currentTopic || String(job.source || '').slice(0, 1500)}\nSetting: ${jobSettingText() || '—'}\nRender style: ${styleLabelFor(job.characterStyle, job.customStyle)}${outfit ? `\nThe outfit of "You": ${outfit}` : ''}${(getSpine() || {}).protagonist ? `\nProtagonist: ${getSpine().protagonist}` : ''}${(t.nameChanges || []).length ? `\nNames to use: ${t.nameChanges.map(n => n.renamed).join(', ')}` : ''}\n\nPLAN:\n${getOutline().map(r => `${r.row}. @ ${r.location} — ${r.summary}`).join('\n')}`;
+  const res = rescuePlanParts(await callTask('review', system, user, { step: 'Missing characters', signal: o.signal || null }));
+  if(o.signal && o.signal.aborted) throw abortError();
+  const got = res && res.styleBlock, sb = job.styleBlock = job.styleBlock || { characters: [], products: [] };
+  if(!got || (!got.characters.length && !String(got.description || '').trim())) throw new Error('the AI did not return the characters');
+  if(!String(sb.description || '').trim()) sb.description = String(got.description || jobStyleSpec().tag);
+  if(!(sb.characters || []).length) sb.characters = got.characters.filter(c => !NARRATOR_NAME_RE.test(`${c.name || ''} ${c.role || ''}`));
+  if(!Array.isArray(sb.products)) sb.products = got.products || [];
+  if(!(job.thumbnail && job.thumbnail.prompt) && res.thumbnail && res.thumbnail.prompt) job.thumbnail = res.thumbnail;
+  job.castChecked = true;
+  await saveJobToStorage(true);
+  return true;
+}
+// --- Video length -----------------------------------------------------------
+// The planner is asked for one row per ~9 seconds, but long plans sometimes come back far too
+// short. Nothing noticed, so a 10-minute video ended after 17 clips. growPlan() adds the missing
+// rows BETWEEN the existing ones, in small requests; rows and clips already made are kept.
+const SECONDS_PER_ROW = 9, GROW_CHUNK = 18;
+function planShortfall(){
+  const o = getOutline();
+  if(!o || !job.totalSeconds || job.expandMode === 'strict') return null;
+  const target = Math.round(job.totalSeconds / SECONDS_PER_ROW);
+  return o.length < target * 0.9 ? { have: o.length, target, missing: target - o.length } : null;
+}
+// Every place in the plan that points at a row number follows the rows to their new numbers.
+function remapPlanRows(map){
+  const t = job.treatment, to = n => map[+n] || +n;
+  const LISTS = /^(openLoopRows|flashbackRows|callbacks|supportedBy)$/;
+  const walk = o => {
+    if(Array.isArray(o)) return o.forEach(walk);
+    if(!o || typeof o !== 'object') return;
+    Object.keys(o).forEach(k => {
+      const v = o[k];
+      if((k === 'row' || /Row$/.test(k)) && v != null && v !== '' && Number.isFinite(+v)) o[k] = to(v);
+      else if(LISTS.test(k) && Array.isArray(v)) o[k] = v.map(x => Number.isFinite(+x) && x !== '' && x != null ? to(x) : x);
+      else if(k === 'openLoopNotes' && v && typeof v === 'object'){ const n = {}; Object.keys(v).forEach(r => { n[to(r)] = v[r]; }); o[k] = n; }
+      else walk(v);
+    });
+  };
+  walk(t.retentionMap); walk(t.storySpine); walk(t.questions); walk(t.needs); walk(t.dangerLine); walk(t.strangerArc);
+  if(t.storyArchitecture) walk(t.storyArchitecture.modeData);
+  if(t.endingPlan){ if(Array.isArray(t.endingPlan.rows)) t.endingPlan.rows = t.endingPlan.rows.map(to); const { rows, ...rest } = t.endingPlan; walk(rest); Object.assign(t.endingPlan, rest); }
+  t.outline.forEach(r => { r.purpose = String(r.purpose || '').replace(/\brow (\d+)/gi, (m, n) => m.replace(n, to(n))); });
+  (job.scenes || []).forEach(sc => { if(+sc.outlineRow) sc.outlineRow = to(sc.outlineRow); });
+}
+async function growPlan(opts){
+  const o = opts || {};
+  const t = job.treatment, start = getOutline().length;
+  const target = Math.round(job.totalSeconds / SECONDS_PER_ROW);
+  const maxCalls = Math.ceil((target - start) / GROW_CHUNK) + 2;
+  for(let call = 0; call < maxCalls && getOutline().length < target; call++){
+    if(o.signal && o.signal.aborted) throw abortError();
+    const outline = getOutline(), story = outline.filter(r => r.kind !== 'outro'), N = story.length;
+    const want = Math.min(GROW_CHUNK, target - outline.length);
+    if(o.onStatus) o.onStatus(`Plan has ${outline.length} of ${target} scenes — adding more…`);
+    const mode = jobStoryMode(), wok = isWokeUpJob(), a = storyArch();
+    const keys = ['mode', 'experience', 'sequence', 'era', 'visual', 'change', 'reveal', 'tension', 'emotion'].filter(k => story.some(r => r[k] != null));
+    const system = `${mode ? storyModeRepairNote() : ''}${wok ? WOKEUP_REPAIR_NOTE : isHowToJob() ? HOWTO_REPAIR_NOTE : ''}You are a senior story editor. A video's scene plan is too SHORT for its length. Add NEW rows between the existing ones. Reply with ONLY JSON: {"rows": [{"afterRow": number (the existing row it follows), "beat": string, "location": string, "timeOfDay": string, "summary": string, "purpose": string${keys.map(k => `, "${k}": ${k === 'tension' ? 'number 1-5' : 'string'}`).join('')}}]${wok ? ', "newExperiences": [objects like those in experienceMap, for new ids you use]' : ''}}.
+RULES:
+- Return EXACTLY ${want} new rows, in story order. Never change, repeat or renumber existing rows. (More may be requested later, so leave room.)
+- afterRow is from 1 to ${Math.max(1, N - 1)}. Spread them where the story moves too fast, above all in the middle (discovery, attempts, threats, investigation). Add at most one row to the ending.
+- Each new row is a NEW event with a consequence: another part of this world, a new problem of a different kind, a decision and its price, a clue, a person who changes something. It must fit between the row before and the row after it, and must not contradict any later row or give the answer away early.
+- FORBIDDEN: the same action or discovery again in other words, waiting, walking, looking, recaps, or splitting one existing row into tiny steps.
+- Each summary is one sentence, max 26 words, in the same person ("you" or a name) as the existing rows. English only. No new named characters unless one is really needed.${keys.includes('sequence') && a ? ' "sequence" is an existing sequence id and must fit its place.' : ''}${keys.includes('visual') ? ` "visual" is one of: ${VISUAL_KINDS.join(', ')}; use many different ones.` : ''}`;
+    const pick = r => `${r.row}. @ ${r.location} (${r.timeOfDay || ''}) — ${r.summary} {purpose: ${r.purpose || '—'}}${keys.map(k => r[k] != null ? ` {${k}: ${r[k]}}` : '').join('')}`;
+    const user = `Story: ${t.logline || job.topic || ''}\nSetting: ${jobSettingText() || '—'}\nCharacters: ${((job.styleBlock && job.styleBlock.characters) || []).map(c => `${c.name} (${c.role || ''})`).join(', ')}${wokeUpNotesLine(t)}${a ? `\nArchitecture: ${JSON.stringify({ question: a.question, escalation: a.escalation, payoff: a.payoff, sequences: (a.sequences || []).map(q => ({ id: q.id, function: q.function, name: q.name, goal: q.goal, change: q.change })) })}` : ''}${wok && t.experienceMap ? `\nexperienceMap: ${JSON.stringify(t.experienceMap)}` : ''}${wok && dangerLine() ? `\nDanger line: ${JSON.stringify(dangerLine())}` : ''}\n\nEXISTING PLAN (${outline.length} rows, needs ${target}):\n${outline.map(pick).join('\n')}`;
+    const res = await callTask('review', system, user, { step: 'Plan length', signal: o.signal || null });
+    if(o.signal && o.signal.aborted) throw abortError();
+    const seen = outline.map(r => r.summary), bucket = {};
+    let added = 0;
+    ((res && Array.isArray(res.rows)) ? res.rows : []).forEach(r => {
+      const at = r && Math.round(+r.afterRow), text = String((r && r.summary) || '').trim();
+      if(!text || !(at >= 1) || added >= want || seen.some(x => similarity(x, text) >= 0.6)) return;
+      const pos = Math.min(at, Math.max(1, N - 1));
+      seen.push(text); added++;
+      const { afterRow, row, ...rest } = r;
+      (bucket[pos] = bucket[pos] || []).push({ ...rest, kind: 'expansion' });
+    });
+    if(!added) break; // nothing usable: stop instead of paying for the same answer again
+    const map = {}, merged = [];
+    outline.forEach(r => { merged.push(r); map[r.row] = merged.length; (bucket[r.row] || []).forEach(x => merged.push(x)); });
+    t.outline = normalizeOutline(merged.map(r => ({ ...r })));
+    remapPlanRows(map);
+    if(wok && res && Array.isArray(res.newExperiences)) t.experienceMap = (t.experienceMap || []).concat(res.newExperiences.filter(e => e && e.id && !(t.experienceMap || []).some(x => x.id === e.id)));
+    if(wok && Array.isArray(t.experienceMap)) t.experienceMap.forEach(e => { const c = t.outline.filter(r => r.experience === e.id).length; if(c) e.rows = c; });
+    (job.scenes || []).forEach(stampStoryMeta);
+  }
+  return { from: start, to: getOutline().length, target };
+}
+async function extendPlanClick(){
+  if(busy.has('generate') || busy.has('continue') || planGateBusy || qualityBusy){ showToast('Wait for the running generation to finish'); return; }
+  let secs = job.totalSeconds;
+  if(!secs){ const m = parseFloat(window.prompt('How many minutes should the finished video be?', '10')); if(!(m > 0)) return; secs = Math.round(m * 60); }
+  const have = getOutline().length, target = Math.round(secs / SECONDS_PER_ROW);
+  if(target <= have){ job.totalSeconds = secs; await saveJobToStorage(true); renderResults(); showToast('The plan already fills that length'); return; }
+  if(!confirm(`Extend the story from ${have} to about ${target} scenes (${Math.round(secs / 60)} minutes)?\n\nYour ${(job.scenes || []).length} written clips stay as they are, but their clip numbers change because new scenes go in between. This uses about ${Math.ceil((target - have) / GROW_CHUNK)} AI request(s); then you write the new scenes in batches of ${BATCH_SIZE}.`)) return;
+  if(!(await snapshotOrAsk('Extend plan', `Before extending the plan from ${have} to ${target} scenes`, { plan: true, allClips: true }))) return;
+  job.totalSeconds = secs; job.expandMode = 'expand';
+  planGateBusy = true; renderResults();
+  try{
+    const g = await growPlan({ onStatus: m => showToast(m) });
+    showToast(g.to >= g.target * 0.9 ? `Plan extended to ${g.to} scenes — now write the new ones` : `Plan now has ${g.to} of ${g.target} scenes — click Extend again to add more`);
+  }catch(e){ showToast('Could not extend the plan: ' + e.message); }
+  finally{ planGateBusy = false; await saveJobToStorage(true); renderResults(); }
+}
+function renderLengthBox(){
+  const o = getOutline();
+  if(!o) return '';
+  const s = planShortfall(), mins = x => formatTime(x * SECONDS_PER_ROW);
+  if(!s && job.totalSeconds) return '';
+  if(!s && o.length >= 40) return '';
+  return `<div class="warn-box">${s ? `This plan is too short: ${s.have} scenes is about ${mins(s.have)}, but you asked for ${formatTime(job.totalSeconds)} (about ${s.target} scenes).` : `No video length was set for this job, so it stayed short: ${o.length} scenes, about ${mins(o.length)}.`} <button class="btn btn-regen q-btn" onclick="extendPlanClick()" ${planGateBusy || busy.size ? 'disabled' : ''}>${planGateBusy ? '⏳ Extending…' : s ? `➕ Extend to ${Math.round(job.totalSeconds / 60)} minutes` : '➕ Set a length and extend'}</button></div>`;
+}
 function isStoryComplete(){
   if(!job || !Array.isArray(job.scenes) || !job.scenes.length) return false;
   const outline = getOutline();
@@ -5828,7 +5990,18 @@ async function restoreVersion(id){
   const d = versionDiff(v);
   const P = v.parts || {};
   const box = document.getElementById(`vclips-${id}`);
-  const withClips = !!(P.scenes && P.scenes.length && box && box.checked);
+  // Extending renumbers the rows, so its plan and clips only make sense together.
+  // Clips are matched to the old rows by the row's own text (small storage keeps no clip copies).
+  const whole = v.op === 'Extend plan' && P.plan && Array.isArray(P.plan.outline);
+  let kept = null;
+  if(whole){
+    const now = getOutline() || [], old = P.plan.outline;
+    const oldRow = sc => { const r = now.find(x => +x.row === +sc.outlineRow), o = r && old.find(x => x.summary === r.summary && x.location === r.location); return o ? o.row : 0; };
+    kept = (job.scenes || []).map(sc => ({ sc, row: oldRow(sc) })).filter(x => x.row);
+    const lost = (job.scenes || []).length - kept.length;
+    if(lost && !confirm(`This goes back to the shorter plan and REMOVES the ${lost} clip(s) written for the added scenes. Export the project first if you may need them.\n\nContinue?`)) return;
+  }
+  const withClips = !whole && !!(P.scenes && P.scenes.length && box && box.checked);
   if(!P.plan && !withClips){ showToast('Tick "also restore clip content" — this version only holds clips'); return; }
   const summary = [P.plan ? `Plan: ${d.plan.length} row(s) differ${d.spine.length ? `, story spine (${d.spine.join(', ')})` : ''}${d.characters.length ? `, characters (${d.characters.length})` : ''}${d.other.length ? `, ${d.other.join(', ')}` : ''}` : '', withClips ? `Clips: ${d.clips.length} clip(s) will be overwritten (${d.clips.map(c => c.clip).slice(0, 8).join(', ')})` : (P.scenes && P.scenes.length ? 'Clips: kept as they are' : '')].filter(Boolean).join('\n');
   const writtenNote = P.plan && d.rowsVsWritten.length && !withClips ? `\n\nRows ${d.rowsVsWritten.join(', ')} are already written as clips — those clips are KEPT and will no longer match the restored plan text.` : '';
@@ -5844,7 +6017,10 @@ async function restoreVersion(id){
     if(job.styleBlock && P.characters) job.styleBlock.characters = clonePlan(P.characters);
     if(P.thumbnail) job.thumbnail = clonePlan(P.thumbnail);
   }
-  if(withClips){
+  if(whole){
+    job.scenes = renumberAndRetime(kept.map(x => Object.assign(x.sc, { outlineRow: x.row })).sort((a, b) => a.outlineRow - b.outlineRow));
+    doneMap = {}; saveProgress();
+  }else if(withClips){
     (P.scenes || []).forEach(o => {
       const c = (job.scenes || []).find(s => o.outlineRow ? +s.outlineRow === +o.outlineRow : +s.sceneNumber === +o.sceneNumber);
       if(c) Object.assign(c, clonePlan(o), { sceneNumber: c.sceneNumber, timeRange: c.timeRange, durationSeconds: c.durationSeconds });
@@ -6914,6 +7090,14 @@ function previousSceneFor(rows){
   const before = sc.filter(s => +s.outlineRow && +s.outlineRow < rows[0].row);
   return before.length ? before.reduce((a, b) => (+b.outlineRow > +a.outlineRow ? b : a)) : undefined;
 }
+// Rows added between written clips: the clip that comes next already exists.
+function followingSceneNote(rows){
+  if(!rows || !rows.length) return '';
+  const last = rows[rows.length - 1].row;
+  const next = (job.scenes || []).filter(s => +s.outlineRow > last).sort((a, b) => +a.outlineRow - +b.outlineRow)[0];
+  if(!next) return '';
+  return `\n\nTHESE ROWS GO BETWEEN CLIPS THAT ALREADY EXIST. Clips of rows after ${last} happen LATER: do not use what is only learned there. The next existing clip is row ${next.outlineRow}: "${String(next.narrationLine || next.dialogue || next.summary || '').slice(0, 220)}" — picture: ${String(next.videoAudioPrompt || '').slice(0, 260)}. End this batch so that ${+next.outlineRow === last + 1 ? 'it follows naturally' : 'the story can still reach it'}.`;
+}
 // Adds new scenes to the job without ever replacing a written row. When a gap
 // is filled, scenes are put back in row order and the ✓ progress marks follow
 // their scenes (they are keyed by scene number, which changes).
@@ -6971,6 +7155,7 @@ function computeStages(){
   const total = N || scenes.length;
   if(cont || (gen && N)) stages.push({ key: 'scenes', label: 'Scenes', status: 'run', detail: `${covered}/${total}` });
   else if(gaps.length) stages.push({ key: 'scenes', label: 'Scenes', status: 'attn', detail: `row ${gaps.slice(0, 3).join(', ')} missing` });
+  else if(scenes.length && isStoryComplete() && planShortfall()) stages.push({ key: 'scenes', label: 'Scenes', status: 'attn', detail: `${covered}/${planShortfall().target} · too short` });
   else if(scenes.length && isStoryComplete()) stages.push({ key: 'scenes', label: 'Scenes', status: 'done', detail: `${covered}/${total}` });
   else stages.push({ key: 'scenes', label: 'Scenes', status: scenes.length ? 'partial' : 'todo', detail: total ? `${covered}/${total}` : '' });
   // Videos (✓ marks on the scene cards)
@@ -7016,6 +7201,7 @@ function computeNextStep(stages){
     const from = lastWrittenRow() + 1, to = Math.min(from + BATCH_SIZE - 1, outline.length);
     return { label: `Generate next scenes (${from}–${to})`, run: () => continueScript(), stage: 'scenes' };
   }
+  if(planShortfall()) return { label: `Extend to ${Math.round(job.totalSeconds / 60)} minutes`, run: () => extendPlanClick(), stage: 'scenes' };
   const noPrompt = scenes.findIndex(s => !String(s.imagePrompt || '').trim() || !String(s.videoAudioPrompt || '').trim());
   if(noPrompt >= 0) return { label: `Write prompts for clip ${scenes[noPrompt].sceneNumber}`, run: () => regenerateScene(noPrompt), stage: 'scenes' };
   if(by('thumb').status !== 'done') return { label: 'Open the thumbnail', run: () => goStage('thumb'), stage: 'thumb' };
@@ -7930,7 +8116,7 @@ async function copyAndOpenVoice(scene, opts){
 // image uploaded per character in VideoExpress's "consistent character" mode.
 // Which version is this tab running? Shown bottom-left. When the server gets a newer file, an open
 // tab says so instead of silently staying old. Bump APP_VERSION with every release.
-const APP_VERSION = '2026-12-28.11';
+const APP_VERSION = '2026-12-28.13';
 (function watchForUpdates(){
   const el = document.getElementById('appVersion');
   if(el) el.textContent = `v${APP_VERSION}`;
@@ -8783,6 +8969,7 @@ function renderResults(){
   const rMap = getRetentionMap();
 
   side.innerHTML = `
+    ${renderLengthBox()}
     ${renderQualityReport(openAttr)}
     ${leaks.length ? `<div class="warn-box">⚠ These character names also appear in your Source: <b>${escHtml(leaks.join(', '))}</b>. The model may have reused an original name — regenerate, or edit the names before producing.</div>` : ''}
 
@@ -9036,7 +9223,7 @@ function renderResults(){
       continueBtn.style.cursor = 'wait';
     }else if(isStoryComplete()){
       continueBtn.disabled = true;
-      continueBtn.textContent = '✓ Story complete — start a new job to continue';
+      continueBtn.textContent = planShortfall() ? 'All planned scenes are written, but the plan is too short — use Extend' : '✓ Story complete — start a new job to continue';
       continueBtn.style.opacity = '0.5';
       continueBtn.style.cursor = 'not-allowed';
     }else{
