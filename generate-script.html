@@ -932,7 +932,30 @@ function jobSettingText(){
 function scenePeriod(scene){
   const rows = (job && job.treatment && Array.isArray(job.treatment.outline)) ? job.treatment.outline : [];
   const row = scene ? rows.find(r => +r.row === +scene.outlineRow) : null;
-  return String((row && row.era) || (scene && scene.era) || jobSettingText() || '').trim();
+  const own = String((row && row.era) || (scene && scene.era) || '').trim();
+  if(own) return own;
+  const whole = String(jobSettingText() || '').trim();
+  // A story that travels through several eras: the whole timeline is never the period of ONE clip.
+  return scene && isTimelineSetting(whole) ? eraFromText(scene, row, rows) : whole;
+}
+const ERA_NAMES = [
+  [/\bice[- ]age\b|\bpleistocene\b/i, 'the Ice Age (late Pleistocene)'], [/\bstone[- ]age\b|\bneolithic\b|\bpal(?:a)?eolithic\b/i, 'the Stone Age'],
+  [/\bcretaceous\b/i, 'the Cretaceous'], [/\bjurassic\b/i, 'the Jurassic'], [/\btriassic\b/i, 'the Triassic'], [/\bpermian\b/i, 'the Permian'],
+  [/\bcarboniferous\b/i, 'the Carboniferous'], [/\bdevonian\b/i, 'the Devonian'], [/\bsilurian\b/i, 'the Silurian'], [/\bordovician\b/i, 'the Ordovician'],
+  [/\bcambrian\b/i, 'the Cambrian'], [/\bproterozoic\b/i, 'the Proterozoic'], [/\barchean\b|\barchaean\b/i, 'the Archean'], [/\bhadean\b/i, 'the Hadean'],
+  [/\bbronze[- ]age\b/i, 'the Bronze Age'], [/\biron[- ]age\b/i, 'the Iron Age'], [/\bancient egypt/i, 'ancient Egypt'], [/\bancient gree(?:ce|k)/i, 'ancient Greece'], [/\bancient rom(?:e|an)/i, 'ancient Rome'],
+  [/\bmedieval\b|\bmiddle ages\b/i, 'the Middle Ages'], [/\bvictorian\b/i, 'the Victorian era'], [/\b(?:the )?present day\b|\bmodern[- ]day (?:city|street|home|room|earth|world)\b/i, 'the present day']
+];
+function erasIn(text){ return ERA_NAMES.filter(([re]) => re.test(String(text || ''))).map(([, name]) => name); }
+function isTimelineSetting(t){ return erasIn(t).length >= 2 || /\b(?:across|through) (?:deep )?(?:time|history|the ages|every era|all eras)\b/i.test(String(t || '')); }
+// The era the clip itself names: plan row first, then its own prompts, then the last row that named one.
+function eraFromText(scene, row, rows){
+  const one = t => erasIn(t)[0] || '';
+  const ofRow = r => r ? (r.era || one(`${r.location} ${r.summary}`)) : '';
+  const own = ofRow(row) || one(scene.location) || one(scene.imagePrompt) || one(scene.videoAudioPrompt);
+  if(own) return own;
+  for(let i = rows.indexOf(row) - 1; i >= 0; i--){ const e = ofRow(rows[i]); if(e) return e; }
+  return '';
 }
 function isModernPeriod(p){ return /\b(today|modern|present[- ]day|contemporary|19[4-9]\d|20\d\d|21st|late 20th)\b/i.test(String(p || '')); }
 // Extra [Negative] terms for scenes set before modern times — the crowd is where modern clothes slip in.
@@ -942,7 +965,8 @@ function periodNegative(scene){ const yo = youOutfit(scene); if(yo && yo.phase =
 const BEFORE_PEOPLE_RE = /\b(dinosaurs?|jurassic|cretaceous|triassic|permian|carboniferous|devonian|cambrian|ordovician|silurian|archean|hadean|proterozoic|precambrian|mesozoic|paleozoic|eocene|(?:million|billion) years|\d+ ?(?:mya|ma)\b)/i;
 function beforePeopleLine(scene){
   const p = scenePeriod(scene);
-  if(!p || !BEFORE_PEOPLE_RE.test(p) || /human|homo |hominin|people|tribe/i.test(p)) return '';
+  if(!p || !BEFORE_PEOPLE_RE.test(p) || /human|homo |hominin|people|tribe|ice age|stone age|pleistocene/i.test(p)) return '';
+  if(sceneCast(scene).length > 1 || PEOPLE_RE.test(affirmativeText(`${scene.imagePrompt || ''} ${scene.videoAudioPrompt || ''}`)) || /\b(?:camp|clan|band) members?\b/i.test(`${scene.imagePrompt || ''} ${scene.videoAudioPrompt || ''}`)) return '';
   const yo = youOutfit(scene);
   return `Period: ${p} — long before humans: only the landscape, plants and animals of exactly this time; no other people, no buildings, no tools.${yo ? ` ${cap(characterDescriptor(youNameIn(scene), scene))} wears ${yo.text}.` : ''}`;
 }
@@ -970,6 +994,25 @@ function youOutfitLine(scene){
   return yo.phase === 'arrival'
     ? `${cap(who)} is the one exception: a stranger here, wearing ${yo.text}, visibly out of place among everyone else.`
     : `${cap(who)} now wears ${yo.text}.`;
+}
+// The 2.5D tag names its own light (golden sunrise, light rays, fog) and stacked "planes". In a clip
+// with its own light those words fight it (an overcast scene painted at sunrise), and the planes
+// became frames inside frames. The medium itself stays exactly as chosen.
+function clipStyleTag(scene){
+  const tag = jobStyleSpec().tag || '';
+  if(!scene || !String(scene.lighting || '').trim()) return tag;
+  return tag.replace(/ ?\(separate painted foreground, midground and background planes\)/i, '').replace(/deep layered parallax painted environments/i, 'painted environments with natural depth').replace(/ with multiplane depth/i, '')
+    .replace(/,? warm metallic golden sunrise illumination/i, '').replace(/,? painted light rays/i, '').replace(/,? subtle painted atmospheric fog/i, '').replace(/,? layered atmospheric painted environments/i, '');
+}
+// The video starts from the finished image, so it needs one short style line, not the whole tag.
+const VIDEO_STYLE_TAGS = {
+  '2D': 'Classic 2D hand-drawn animation, clean ink outlines, flat cel-shaded color', '2.5D': '2.5D hand-painted animation, clean ink line art, painted cel shading',
+  '3D': 'Stylized 3D animated feature film', 'Human': 'Live-action cinematic footage with real actors', 'Photorealistic (Cinematic)': 'Photorealistic cinematic footage, natural film grain'
+};
+function videoStyleTag(){ return `${VIDEO_STYLE_TAGS[job && job.characterStyle] || jobStyleSpec().tag}. Keep every face, hairstyle, garment, color and the drawing style exactly as in the starting image`; }
+function tidyPrompt(t){
+  return String(t || '').replace(/\b(on the (?:left|right|center))(?:\s+on the (?:left|right|center))+/gi, '$1').replace(/\b(on the (?:left|right|center))([’'])s\b/gi, (m, p, q) => `${q}s`) // "watcher on the right’s cheek"
+    .replace(/([a-z]) ([’']s\b)/g, '$1$2').replace(/([^.])\.\.(?!\.)/g, '$1.').replace(/\. ?— /g, ' — ').replace(/ {2,}/g, ' ').trim();
 }
 // Prepends the style (+ setting, when one was chosen) tag to a prompt body.
 // --- Pictures of things: detail, document, map, diagram, place ---------------
@@ -1047,9 +1090,8 @@ TEXT IN PICTURES: AI images cannot spell. Documents and maps show ink marks, sea
 Each of these pictures must be accurate to its time and place, must add information the viewer needs, and must differ from the other ones.`;
 }
 function withStyleHeader(body, objectShot, scene){
-  const spec = objectShot ? { tag: objectStyleTag() } : jobStyleSpec();
-  const own = scene && ((job && job.treatment && job.treatment.outline) || []).find(r => +r.row === +scene.outlineRow);
-  const setting = (own && own.era) ? own.era : jobSettingText();
+  const spec = objectShot ? { tag: objectStyleTag() } : { tag: clipStyleTag(scene) };
+  const setting = (scene ? scenePeriod(scene) : jobSettingText()).replace(/[.\s]+$/, '');
   const head = `${spec.tag}.${setting ? ` Setting: ${setting}.` : ''}`;
   return `${head} ${body || ''}`.trim();
 }
@@ -3959,6 +4001,10 @@ function planHygieneWarnings(outline, roster){
     if(a.toLowerCase() === b.toLowerCase() || (a.length >= 3 && b.length >= 3 && (a.slice(0, 3).toLowerCase() === b.slice(0, 3).toLowerCase() || lev(a, b) <= 2))) alike.push(`${a} / ${b}`);
   }
   if(alike.length) warn.push(`Character names look alike: ${alike.join(', ')} — viewers will mix them up; rename one.`);
+  if(isTimelineSetting(jobSettingText()) && !isHowToJob()){
+    const noEra = outline.filter(r => r.kind !== 'outro' && !r.era);
+    if(noEra.length) warn.push(`Missing era: ${noEra.length} row(s) do not say their own time and place (rows ${noEra.slice(0, 14).map(r => r.row).join(', ')}${noEra.length > 14 ? '…' : ''}). This story travels through several eras: give every row "era", e.g. "Ice Age Europe, 20,000 years ago".`);
+  }
   { const sm = storyModeWarnings(outline); warn.push(...sm.warn); ok.push(...sm.ok); }
   { const vm = visualMixWarnings(outline); warn.push(...vm.warn); ok.push(...vm.ok); }
   if(isWokeUpJob()){ const wb = wokeUpBalanceWarnings(outline, roster, job.treatment && job.treatment.experienceMap); warn.push(...wb.warn); ok.push(...wb.ok); }
@@ -4094,11 +4140,11 @@ async function repairPlanCandidate(cand, warns, lockedUpTo, signal, ropts){
   const editor = !!(ropts && ropts.editor);
   const hasArc = !!(cand.spine || cand.outline.some(r => r.tension || r.emotion || r.breather) || job.spineExpected);
   const wokeUp = isWokeUpJob();
-  const fmt = r => `${r.row}. [${r.kind} · ${r.beat}] @ ${r.location} (${r.timeOfDay}) — ${r.summary} {purpose: ${r.purpose || '—'}}${hasArc ? ` {tension: ${r.tension || '?'} · emotion: ${r.emotion || '?'}${r.breather ? ' · breather' : ''}}` : ''}${wokeUp && r.experience ? ` {experience: ${r.experience}}` : ''}${wokeUp && r.mode ? ` {mode: ${r.mode}}` : ''}${r.visual ? ` {visual: ${r.visual}}` : ''}${jobStoryMode() ? `${r.sequence ? ` {sequence: ${r.sequence}}` : ''}${r.change ? ` {change: ${r.change}}` : ''}${r.reveal ? ` {reveal: ${r.reveal}}` : ''}` : ''}`;
+  const fmt = r => `${r.row}. [${r.kind} · ${r.beat}] @ ${r.location} (${r.timeOfDay}) — ${r.summary} {purpose: ${r.purpose || '—'}}${hasArc ? ` {tension: ${r.tension || '?'} · emotion: ${r.emotion || '?'}${r.breather ? ' · breather' : ''}}` : ''}${wokeUp && r.experience ? ` {experience: ${r.experience}}` : ''}${wokeUp && r.mode ? ` {mode: ${r.mode}}` : ''}${r.visual ? ` {visual: ${r.visual}}` : ''}${r.era ? ` {era: ${r.era}}` : ''}${jobStoryMode() ? `${r.sequence ? ` {sequence: ${r.sequence}}` : ''}${r.change ? ` {change: ${r.change}}` : ''}${r.reveal ? ` {reveal: ${r.reveal}}` : ''}` : ''}`;
   const required = warns.filter(w => !isArcNote(w)), optional = warns.filter(isArcNote);
   const modeOn = !!jobStoryMode();
   const system = storyModeRepairNote() + (wokeUp ? WOKEUP_REPAIR_NOTE : isHowToJob() ? HOWTO_REPAIR_NOTE : '') + `You are a senior story editor repairing a video's scene plan so a first-time viewer can follow it and stays to the end. Reply with ONLY JSON:
-{"outline": [{"row": number, "beat": string, "kind": "source"|"expansion"|"outro", "sourceBeat": number|null, "location": string, "timeOfDay": string, "visual": "character"|"crowd"|"pov"|"place"|"detail"|"document"|"map"|"diagram", "summary": string, "purpose": string${modeOn ? ', "sequence": string, "change": string, "reveal": string' : ''}${hasArc ? ', "tension": number, "emotion": string, "breather": boolean' : ''}}], ${modeOn ? '"storyArchitecture": object, ' : ''}"retentionMap": object${hasArc ? ', "storySpine": object' : ''}, "renames": [{"from": string, "to": string}], "changes": [string]${editor ? ', "editorFindings": [object], "editorVerdict": string' : ''}}
+{"outline": [{"row": number, "beat": string, "kind": "source"|"expansion"|"outro", "sourceBeat": number|null, "location": string, "timeOfDay": string, "visual": "character"|"crowd"|"pov"|"place"|"detail"|"document"|"map"|"diagram", "summary": string, "purpose": string${cand.outline.some(r => r.era) || isTimelineSetting(jobSettingText()) ? ', "era": string (the ONE time and place of this row)' : ''}${modeOn ? ', "sequence": string, "change": string, "reveal": string' : ''}${hasArc ? ', "tension": number, "emotion": string, "breather": boolean' : ''}}], ${modeOn ? '"storyArchitecture": object, ' : ''}"retentionMap": object${hasArc ? ', "storySpine": object' : ''}, "renames": [{"from": string, "to": string}], "changes": [string]${editor ? ', "editorFindings": [object], "editorVerdict": string' : ''}}
 HARD RULES:
 - Fix EVERY problem in the list. Change as little else as possible.
 - Keep EXACTLY ${N} rows, numbered 1-${N}.${lockedUpTo ? ` Rows 1-${lockedUpTo} are already filmed — return them UNCHANGED.` : ''}
@@ -4154,7 +4200,7 @@ ${cand.outline.map(fmt).join('\n')}`;
   const res = await callTask('review', system, user, { signal, step: editor ? 'Plan check + story editor' : (ropts && ropts.single ? 'Fix in plan' : 'Plan repair') });
   const outline = normalizeOutline(res && res.outline);
   if(!outline || outline.length !== N) throw new Error(`repair returned ${outline ? outline.length : 0} rows instead of ${N}`);
-  outline.forEach((r, i) => { const v = (cand.outline[i] || {}).visual; if(!r.visual && v) r.visual = v; });
+  outline.forEach((r, i) => { const o = cand.outline[i] || {}; if(!r.visual && o.visual) r.visual = o.visual; if(!r.era && o.era) r.era = o.era; });
   // Mode fields a repair left out: the sequence stays; change / reveal only while the row itself is the same.
   if(modeOn) outline.forEach((r, i) => { const o = cand.outline[i] || {}; if(!r.sequence && o.sequence) r.sequence = o.sequence; if(r.summary === o.summary){ if(!r.change && o.change) r.change = o.change; if(!r.reveal && o.reveal) r.reveal = o.reveal; } });
   if(lockedUpTo) for(let i = 0; i < lockedUpTo; i++) outline[i] = cand.outline[i];
@@ -5985,6 +6031,7 @@ const Q_RULES = [
   { re: /^Rows that look almost the same/, cat: 'structure', level: 'warn', why: 'Repeated beats feel like padding.', fix: 'Make each of those rows show something new.', action: 'planfix' },
   { re: /^Too long in one place/, cat: 'structure', level: 'warn', why: 'Too many rows in one location look static on screen.', fix: 'Cut waiting rows or intercut with another place.', action: 'planfix' },
   { re: /^Stalling/, cat: 'structure', level: 'warn', why: 'Back-to-back reaction rows feel like the story stopped.', fix: 'Keep at most 2 and replace the rest with a turn or new evidence.', action: 'planfix' },
+  { re: /^Missing era:/, cat: 'structure', level: 'warn', why: 'Without its own era a clip gets the clothes, animals and places of the whole timeline.', fix: 'Give every row its own time and place.', action: 'planfix' },
   { re: /^Story mode —/, cat: 'structure', level: 'warn', why: 'The storytelling mode decides how the story builds and pays off; when the plan leaves it, the video becomes a row of separate scenes.', fix: 'Repair the plan so it follows its storytelling mode.', action: 'planfix' },
   { re: /^Visual mix —/, cat: 'production', level: 'warn', why: 'When every picture is a person, facts, methods and places stay unclear — and the video looks the same all the way through.', fix: 'Turn some rows into details, documents, maps, diagrams or places.', action: 'planfix' },
   { re: /^Chronicle check —/, cat: 'structure', level: 'warn', why: 'A How To Do Everything video works when every era is its own chapter with the right time, place and people, and the story builds to the final breakthrough and an open question.', fix: 'Repair the plan so the chronicle structure is complete.', action: 'planfix' },
@@ -7361,7 +7408,7 @@ function updateSceneCharacter(sceneNumber, slot, value){
 // Shot-setup fields are folded into the copied prompt explicitly rather than
 // relying on the model to have said "medium shot" / "50mm" in words.
 function shotMetaLine(scene){
-  return [scene.shotType, scene.cameraMovement, scene.lens, scene.lighting].filter(Boolean).join(', ');
+  return [scene.shotType, scene.cameraMovement, scene.lens, scene.lighting].filter(Boolean).map(x => String(x).trim().replace(/\.+$/, '')).join(', ');
 }
 // Face signatures of the named characters in this scene, appended when the
 // model didn't already restate them — keeps the face spec identical in every
@@ -7458,8 +7505,8 @@ function frameLockLine(scene, withNames){
   });
   const parts = [];
   if(who.length) parts.push(who.join(', ') + (who.length > 1 ? ', both faces clearly visible' : ''));
-  const meta = nameToDescriptor(shotMetaLine(scene), scene);
-  if(meta) parts.push(meta);
+  const meta = nameToDescriptor(withNames ? shotMetaLine(scene) : String(scene.cameraMovement || ''), scene).replace(/\byour\b/gi, 'their').replace(/\byou\b/gi, 'them');
+  if(meta) parts.push(withNames ? meta : `camera: ${meta}`);
   return parts.length ? `Frame: ${parts.join('; ')}.` : '';
 }
 // "[REFERENCE USE] ..." line naming which uploaded reference image is which
@@ -7504,6 +7551,7 @@ function fullImagePrompt(scene){
   if(neg) out += ` ${neg}.`;
   const refUse = referenceUseLine(scene);
   if(refUse) out = `${refUse} ${out}`;
+  out = tidyPrompt(out);
   if(thing) return `${out.trim()} [Negative] ${objectNegative(scene)}`;
   const pn = periodNegative(scene);
   return withFaceNegative(out) + (pn ? `, ${pn}` : '');
@@ -7718,7 +7766,8 @@ function fullVideoAudioPrompt(scene){
   const film = filmLookLine(scene, true);
   if(film) prompt = `${endSentence(prompt)} ${film}`;
 
-  return `${sceneTag(scene)} ${withStyleHeader(prompt, thing, scene)} ${videoNegativeLine(scene, !!line)}.`;
+  const era = scenePeriod(scene).replace(/[.\s]+$/, '');
+  return tidyPrompt(`${sceneTag(scene)} ${thing ? objectStyleTag() : videoStyleTag()}.${era ? ` Setting: ${era}.` : ''} ${prompt} ${videoNegativeLine(scene, !!line)}.`);
 }
 function cap(str){ return str ? str.charAt(0).toUpperCase() + str.slice(1) : str; }
 
@@ -7881,7 +7930,7 @@ async function copyAndOpenVoice(scene, opts){
 // image uploaded per character in VideoExpress's "consistent character" mode.
 // Which version is this tab running? Shown bottom-left. When the server gets a newer file, an open
 // tab says so instead of silently staying old. Bump APP_VERSION with every release.
-const APP_VERSION = '2026-12-28.10';
+const APP_VERSION = '2026-12-28.11';
 (function watchForUpdates(){
   const el = document.getElementById('appVersion');
   if(el) el.textContent = `v${APP_VERSION}`;
