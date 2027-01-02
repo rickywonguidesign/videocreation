@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CloneVoice Audio Automation
 // @namespace    videocreation-automation
-// @version      1.6
-// @description  Pastes a scene's narration/dialogue into CloneVoice's Create Audio flow — title, reference language, script — waits for manual voice selection, sets emotion style, and generates the audio. v1.3: original v1.0 flow, plus the generator's "Automation" loop (receives the next scene directly, reports which scene finished).
+// @version      1.7
+// @description  Pastes a scene's narration/dialogue into CloneVoice's Create Audio flow — title, reference language, script — waits for manual voice selection, sets emotion style, and generates the audio. v1.3: original v1.0 flow, plus the generator's "Automation" loop (receives the next scene directly, reports which scene finished). v1.7: no double runs, background-tab-safe dialog close, failures reported to the generator (no blocking alert), one automatic retry.
 // @match        https://app.clonevoice.ai/*
 // @grant        none
 // ==/UserScript==
@@ -67,11 +67,19 @@
   function loadProcessed() {
     try { return JSON.parse(localStorage.getItem(PROCESSED_KEY) || '[]'); } catch (e) { return []; }
   }
-  function wasProcessed(raw) { return loadProcessed().includes(hashStr(raw)); }
-  function markProcessed(raw) {
+  // v1.7: a scene is identified by its number + copy time + text, so the
+  // clipboard copy and the Automation message of the SAME scene count as one.
+  // (Before, the clipboard poll could run a scene and then the Automation
+  // message ran it a second time — two audios for one line.)
+  function payloadKey(p) {
+    return hashStr(`${p && p.sceneNumber}|${(p && p.copiedAt) || ''}|${(p && p.script) || ''}`);
+  }
+  function wasProcessed(p) { return loadProcessed().includes(payloadKey(p)); }
+  function markProcessed(p) {
     try {
-      const list = loadProcessed().filter(h => h !== hashStr(raw));
-      list.push(hashStr(raw));
+      const k = payloadKey(p);
+      const list = loadProcessed().filter(h => h !== k);
+      list.push(k);
       localStorage.setItem(PROCESSED_KEY, JSON.stringify(list.slice(-50)));
     } catch (e) { /* storage blocked — auto-run still works, just without reload memory */ }
   }
@@ -173,9 +181,17 @@
   // for a specific DOM node to be fully removed from the document. Radix UI
   // dialogs (confirmed in use here, per the console warning) unmount their
   // [role="dialog"] element entirely on close, which this detects directly.
+  // v1.7: a dialog also counts as closed once it says data-state="closed" or is
+  // hidden. Radix removes it from the page only after its closing animation,
+  // and browsers pause animations in a BACKGROUND tab — so during Automation
+  // (CloneVoice tab in the background) the removal never came and the run
+  // stopped with "Timed out waiting for dialog to close".
   function waitForElementRemoved(el, timeoutMs = 15000) {
     return new Promise((resolve, reject) => {
-      const check = () => !document.body.contains(el);
+      const check = () => !document.body.contains(el) ||
+        el.getAttribute('data-state') === 'closed' ||
+        el.getAttribute('aria-hidden') === 'true' ||
+        getComputedStyle(el).display === 'none';
       if (check()) return resolve();
 
       const observer = new MutationObserver(() => {
@@ -184,7 +200,7 @@
           resolve();
         }
       });
-      observer.observe(document.body, { childList: true, subtree: true });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state', 'aria-hidden', 'style', 'class'] });
 
       setTimeout(() => {
         observer.disconnect();
@@ -323,6 +339,7 @@
   function updateStatus(msg) {
     if (!statusEl) return;
     statusEl.style.display = 'block';
+    if (!/Stopped at|failed at/.test(msg)) statusEl.style.background = '#222';
     statusEl.textContent = msg;
   }
 
@@ -355,16 +372,38 @@
   // handed in directly by the Automation loop (then the clipboard isn't read).
   // ============================================================
 
-  let isRunning = false; // v1.3: lets an Automation scene wait for the current run
+  // v1.7: tell the generator a scene FAILED (instead of a blocking alert that
+  // froze this tab and left the generator waiting forever).
+  function reportFailureToGenerator(payload, step, message) {
+    if (!window.opener || window.opener.closed) return false;
+    try {
+      window.opener.postMessage({
+        type: 'cv-automation-failed',
+        ts: Date.now(),
+        sceneNumber: payload && payload.sceneNumber != null ? payload.sceneNumber : null,
+        step, error: String(message || '').slice(0, 300)
+      }, '*');
+      return true;
+    } catch (e) { return false; }
+  }
+  // v1.7: say hello on load, so a reloaded generator tab can find this tab again.
+  function announceToGenerator() {
+    if (!window.opener || window.opener.closed) return;
+    try { window.opener.postMessage({ type: 'cv-automation-ready', ts: Date.now(), version: '1.7' }, '*'); } catch (e) {}
+  }
 
-  async function runFlow(providedPayload) {
+  let isRunning = false; // v1.3: lets an Automation scene wait for the current run
+  let currentStep = '';
+
+  async function runFlow(providedPayload, opts) {
+    const auto = !!(opts && opts.auto);
+    const attempt = (opts && opts.attempt) || 1;
     let payload = providedPayload;
     if (!payload) {
       try {
         const clip = await navigator.clipboard.readText();
         payload = JSON.parse(clip);
         if (!payload.script) throw new Error('missing script field');
-        markProcessed(clip);
       } catch (e) {
         alert('Could not read a valid scene payload from the clipboard. Click "Copy → CloneVoice" on your scene generator first, then click this button.');
         return;
@@ -375,18 +414,22 @@
       log('Already running — wait for the current scene to finish.');
       return;
     }
-    markProcessed(JSON.stringify(payload)); // never auto-run this same scene again
+    markProcessed(payload); // never auto-run this same scene again
     isRunning = true;
+    let failed = null;
     try {
-      log('Clicking Create Audio...');
+      currentStep = 'Create Audio button';
+      log(`Scene ${payload.sceneNumber}${attempt > 1 ? ` (retry ${attempt - 1})` : ''}: clicking Create Audio...`);
       const createAudioBtn = await waitForElement('a[href*="/audio/create"] button');
       createAudioBtn.click();
 
+      currentStep = 'audio name';
       log('Setting audio name...');
       const titleInput = await waitForElement('[data-agent-id="input.audio.title"]');
       const firstFiveWords = payload.script.trim().split(/\s+/).slice(0, 5).join(' ');
       setNativeValue(titleInput, `Scene ${payload.sceneNumber} - ${firstFiveWords}`);
 
+      currentStep = 'language';
       log('Opening language dropdown...');
       const langTrigger = await waitForElement('[data-agent-id="select.audio.reference-language"]');
       langTrigger.click();
@@ -402,6 +445,7 @@
       );
       langOption.click();
 
+      currentStep = 'voice selection';
       log('Clicking Select Voice...');
       const voiceBtn = await waitForElement('[data-agent-id="select.audio.voice"]');
       voiceBtn.click();
@@ -420,14 +464,17 @@
         await waitForElementRemoved(voiceDialog, CONFIG.timeouts.voiceSelection);
       }
 
+      currentStep = 'script';
       log('Pasting narration script...');
       const scriptArea = await waitForElement('[data-agent-id="textarea.audio.script"]');
       setNativeValue(scriptArea, payload.script);
 
+      currentStep = 'Create New Audio';
       log('Clicking Create New Audio...');
       const submitBtn = await waitForElement('[data-agent-id="action.audio.submit"]');
       submitBtn.click();
 
+      currentStep = 'emotion style';
       log('Setting emotion style...');
       const emotionSelect = await waitForCondition(
         () => findEmotionSelect(),
@@ -437,6 +484,7 @@
       const finalEmotion = CONFIG.validEmotionValues.includes(desiredEmotion) ? desiredEmotion : 'default';
       setNativeValue(emotionSelect, finalEmotion);
 
+      currentStep = 'Generate Audio';
       log('Clicking Generate Audio...');
       const generateBtn = await waitForElement('[data-agent-id="action.audio.generate"]');
       const beforeGenerate = audioSnapshot();
@@ -449,10 +497,26 @@
       isRunning = false;
       returnToGeneratorTab(payload);
     } catch (err) {
-      console.error('[CV-Automation] Failed:', err);
-      alert('Automation stopped: ' + err.message + '\n\nCheck the console for details — the site\'s HTML may have changed, or a step timed out.');
+      failed = err;
+      console.error(`[CV-Automation] Failed at "${currentStep}":`, err);
     } finally {
       isRunning = false;
+    }
+    if (!failed) return;
+    // v1.7: one automatic retry from the start for Automation runs — most
+    // failures are a slow page or a step that didn't register.
+    if (auto && attempt < 2) {
+      log(`Scene ${payload.sceneNumber} failed at "${currentStep}" (${failed.message}) — retrying once in 5s…`);
+      try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {} // close a stuck dialog
+      await sleep(5000);
+      return runFlow(payload, { auto: true, attempt: attempt + 1 });
+    }
+    const msg = `Stopped at "${currentStep}": ${failed.message}`;
+    if (statusEl) statusEl.style.background = '#8a2b1f';
+    log(`Scene ${payload.sceneNumber} — ${msg}. Fix it here, then send the scene again from the generator.`);
+    const told = auto && reportFailureToGenerator(payload, currentStep, failed.message);
+    if (!auto || !told) {
+      alert('Automation stopped: ' + msg + '\n\nCheck the console for details — the site\'s HTML may have changed, or a step timed out.');
     }
   }
 
@@ -464,8 +528,13 @@
   window.addEventListener('message', async (event) => {
     const d = event.data;
     if (!d || d.type !== 'cv-automation-run') return;
+    if (window.opener && event.source !== window.opener) return; // v1.7: only our generator tab
     const payload = d.payload;
     if (!payload || !payload.script) return;
+    if (wasProcessed(payload) && !isRunning) { // v1.7: already run from the clipboard
+      log(`Automation: scene ${payload.sceneNumber} already ran — not running it twice.`);
+      return;
+    }
     if (payload.speechType === 'dialogue') { // v1.5: safety net — generator already skips these
       log(`Automation: scene ${payload.sceneNumber} is a Dialogue scene — skipped.`);
       return;
@@ -474,7 +543,8 @@
     // If the previous run is still finishing, wait for it (up to 5 min).
     const start = Date.now();
     while (isRunning && Date.now() - start < 300000) await sleep(500);
-    await runFlow(payload);
+    if (wasProcessed(payload)) { log(`Automation: scene ${payload.sceneNumber} already ran — not running it twice.`); return; }
+    await runFlow(payload, { auto: true });
   });
 
   // ============================================================
@@ -488,24 +558,24 @@
       if (isRunning || !document.hasFocus()) return;
       let raw;
       try { raw = await navigator.clipboard.readText(); } catch (e) { return; } // permission not granted yet / no focus
-      if (!raw || raw[0] !== '{' || wasProcessed(raw)) return;
+      if (!raw || raw[0] !== '{') return;
       let payload;
       try { payload = JSON.parse(raw); } catch (e) { return; }
       if (!payload || !payload.script) return; // not a CloneVoice scene payload
+      if (wasProcessed(payload)) return;
       // v1.5: Dialogue scenes are spoken on screen by VideoExpress — never
       // auto-run them here (the floating button can still force one).
       if (payload.speechType === 'dialogue') {
-        markProcessed(raw);
+        markProcessed(payload);
         log(`Auto-run: scene ${payload.sceneNumber} is a Dialogue scene — skipped.`);
         return;
       }
       if (payload.copiedAt && Date.now() - payload.copiedAt > CONFIG.autoRun.maxCopyAgeMs) {
-        markProcessed(raw); // stale copy — ignore for good
+        markProcessed(payload); // stale copy — ignore for good
         return;
       }
-      markProcessed(raw);
       log(`Auto-run: new scene ${payload.sceneNumber} found on the clipboard.`);
-      await runFlow(payload);
+      await runFlow(payload, { auto: true });
     }, CONFIG.autoRun.pollIntervalMs);
     log('👀 Watching clipboard — click "Copy → CloneVoice" in the generator and this tab runs it automatically.');
   }
@@ -513,4 +583,5 @@
   hideGlaspToaster();
   injectButton();
   startAutoRunPolling();
+  announceToGenerator();
 })();

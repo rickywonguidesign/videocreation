@@ -1213,8 +1213,26 @@ let _titleFlashInterval = null;
 
 window.addEventListener('message', (event) => {
   console.log('[Generator] Received postMessage:', event.data, 'from origin:', event.origin);
+  const fromCloneVoice = event.origin === new URL(CLONEVOICE_URL).origin;
+  // CloneVoice userscript v1.7+: a (re)loaded CloneVoice tab says hello, so this
+  // tab can keep sending to it even after the generator page was reloaded.
+  if (fromCloneVoice && event.data && event.data.type === 'cv-automation-ready'){
+    if (event.source) cvTabRef = event.source;
+    return;
+  }
+  // CloneVoice userscript v1.7+: a scene failed (after one automatic retry).
+  if (fromCloneVoice && event.data && event.data.type === 'cv-automation-failed'){
+    if (event.source) cvTabRef = event.source;
+    const n = event.data.sceneNumber;
+    if (n != null && doneMap[n] === 'done'){ doneMap[n] = 'video'; saveProgress(); renderResults(); }
+    showToast(`CloneVoice stopped at voice ${n ?? '?'} (${event.data.step || 'unknown step'}: ${event.data.error || 'error'}). Fix it there, then click that scene's "Copy → CloneVoice" — Automation continues from it.`, 20000);
+    flashTitle(`⚠ CloneVoice stopped at voice ${n ?? '?'}`);
+    try{ if('Notification' in window && Notification.permission === 'granted') new Notification('CloneVoice automation stopped', { body: `Voice ${n ?? '?'}: ${event.data.step || ''} — ${event.data.error || ''}` }); }catch(e){}
+    return;
+  }
   if (event.data && (event.data.type === 've-automation-complete' || event.data.type === 'cv-automation-complete')) {
-    onAutomationComplete();
+    if (fromCloneVoice && event.source) cvTabRef = event.source;
+    onAutomationComplete(fromCloneVoice ? 'CloneVoice' : 'VideoExpress');
     // Route by WHO sent it: VideoExpress -> next video scene, CloneVoice ->
     // next voice line.
     if (event.origin === new URL(CLONEVOICE_URL).origin) autoSendNextVoiceScene(event);
@@ -1509,11 +1527,11 @@ function autoSendNextScene(event){
   setAutoWait('video', d, next.sceneNumber, fireVideo);
 }
 
-function onAutomationComplete(){
+function onAutomationComplete(site){
   console.log('[Generator] onAutomationComplete fired');
 
   try{
-    showToast('VideoExpress finished this scene — switch back when ready');
+    showToast(`${site || 'VideoExpress'} finished this scene — switch back when ready`);
     console.log('[Generator] showToast() called OK');
   }catch(e){
     console.error('[Generator] showToast() threw:', e);
@@ -1679,12 +1697,12 @@ function selectStyle(el){
   document.getElementById('customStyle').style.display = currentStyle === 'Other' ? 'block' : 'none';
 }
 
-function showToast(msg){
+function showToast(msg, ms){
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(t._timer);
-  t._timer = setTimeout(()=>t.classList.remove('show'), 1800);
+  t._timer = setTimeout(()=>t.classList.remove('show'), ms || 1800);
 }
 
 async function copyText(text){
@@ -8246,7 +8264,10 @@ async function copyAndOpenVoice(scene, opts){
   const payload = {
     sceneNumber: scene.sceneNumber,
     script: line,
-    language: document.getElementById('language').value,
+    // The JOB's language — the form resets to its default after a reload or
+    // "Load saved job", which sent English to CloneVoice for a Vietnamese job
+    // (wrong language, and the chosen Vietnamese voice then couldn't be found).
+    language: (job && job.language) || document.getElementById('language').value,
     emotionStyle: scene.emotionStyle || 'default', // AI-determined delivery tone for this scene's line, falls back to "default" if not set
     voiceId: job.selectedVoiceId || null, // if set, the automation clicks this exact voice instead of waiting for manual selection
     speechType: cleanSpokenLine(scene.dialogue || '') ? 'dialogue' : 'narration', // CloneVoice auto-run skips 'dialogue'
