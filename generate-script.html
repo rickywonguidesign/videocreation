@@ -260,6 +260,25 @@
   .fab-go:hover{filter:brightness(1.1);}
   .fab-hint{font-family:'IBM Plex Mono',monospace;font-size:9.5px;color:var(--text-dim);text-align:center;margin-top:-3px;}
   .fab-hint:empty{display:none;}
+  .fab-panel.cfg-open{width:188px;}
+  .fab-break-cfg{display:flex;align-items:center;justify-content:center;gap:4px;height:22px;border-radius:6px;border:1px dashed var(--line);background:transparent;
+    color:var(--text-dim);font:500 9.5px 'IBM Plex Mono',monospace;cursor:pointer;padding:0 4px;white-space:nowrap;}
+  .fab-break-cfg:hover{border-color:var(--amber);color:var(--amber);}
+  .fab-break-edit{display:none;flex-direction:column;gap:6px;font-size:10.5px;color:var(--text-dim);}
+  .fab-panel.cfg-open .fab-break-edit{display:flex;}
+  .fab-break-edit label{display:flex;align-items:center;justify-content:space-between;gap:6px;}
+  .fab-break-edit input{width:44px;height:24px;box-sizing:border-box;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--text);
+    font:500 11px 'IBM Plex Mono',monospace;text-align:center;-moz-appearance:textfield;}
+  .fab-break-edit input:focus{outline:none;border-color:var(--amber);}
+  .fab-break-edit input{padding:0 2px;}
+  .fab-break-edit input::-webkit-outer-spin-button,.fab-break-edit input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+  .fab-break-edit .fab-range{display:flex;align-items:center;gap:4px;}
+  .fab-wait{display:none;flex-direction:column;align-items:center;gap:4px;padding:6px 4px;border-radius:6px;background:rgba(217,165,68,.1);border:1px solid var(--amber-dim);}
+  .fab-wait.show{display:flex;}
+  .fab-wait-time{font:600 14px 'IBM Plex Mono',monospace;color:var(--amber);}
+  .fab-wait-label{font:500 9px 'IBM Plex Mono',monospace;color:var(--text-dim);text-align:center;line-height:1.35;}
+  .fab-wait button{height:20px;padding:0 8px;border-radius:5px;border:1px solid var(--amber-dim);background:transparent;color:var(--amber);font:500 9.5px 'IBM Plex Mono',monospace;cursor:pointer;}
+  .fab-wait button:hover{background:var(--amber);color:#1A1405;}
   .scene.scene-flash{box-shadow:0 0 0 2px var(--amber);transition:box-shadow .3s;}
   .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--panel-raised);border:1px solid var(--done);color:var(--text);font-family:'IBM Plex Mono',monospace;font-size:12px;padding:9px 16px;border-radius:5px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:50;}
   .toast.show{opacity:1;}
@@ -671,6 +690,17 @@
       </div>
       <span id="fabStatus" class="fab-sr">Off</span>
       <button type="button" id="autoPauseBtn" class="fab-pause" onclick="toggleAutomationPause()" style="display:none;" title="Pause" aria-label="Pause">⏸</button>
+      <div class="fab-wait" id="fabWait" aria-live="polite">
+        <span class="fab-wait-time" id="fabWaitTime">0:00</span>
+        <span class="fab-wait-label" id="fabWaitLabel"></span>
+        <button type="button" onclick="skipAutoWait()" title="Send the next scene now">Skip ›</button>
+      </div>
+      <button type="button" class="fab-break-cfg" id="fabBreakCfg" onclick="toggleBreakSettings()" title="Random break: after every few finished scenes, automation waits a random time before sending the next one"></button>
+      <div class="fab-break-edit" id="fabBreakEdit">
+        <label>Break every <input type="number" id="autoBreakEvery" min="0" max="50" value="4" onchange="saveBreakSettings()"></label>
+        <label>Wait (min) <span class="fab-range"><input type="number" id="autoBreakMin" min="0" max="60" step="0.5" value="2" onchange="saveBreakSettings()">–<input type="number" id="autoBreakMax" min="0" max="60" step="0.5" value="4" onchange="saveBreakSettings()"></span></label>
+        <span style="font-size:9.5px;line-height:1.4;">Between other scenes: a random 3–9 s. Set "every" to 0 to turn breaks off.</span>
+      </div>
       <form class="fab-goto" onsubmit="goToScene(); return false;" title="Go to scene">
         <input type="number" id="gotoSceneInput" class="fab-input" min="1" inputmode="numeric" placeholder="#" aria-label="Go to scene number">
         <button type="submit" class="fab-go" aria-label="Go to scene">→</button>
@@ -1200,6 +1230,108 @@ window.addEventListener('message', (event) => {
 // works while the generator tab is in the background (clipboard writes don't).
 // ---------------------------------------------------------------------------
 const AUTO_NEXT_DELAY_MS = 3000; // breathing room for VideoExpress after "Create Video"
+// ---- Random breaks --------------------------------------------------------
+// After every N finished scenes (default 4) the loop takes a break of a random
+// length (default 2-4 minutes) before sending the next one; between the other
+// scenes it waits a random 3-9 seconds instead of a fixed 3. Delays come from
+// crypto.getRandomValues, to the second, so no two runs follow the same rhythm.
+// Video (VideoExpress) and voice (CloneVoice) keep separate counts.
+const AUTO_SHORT_DELAY_S = [3, 9];
+const autoBreakCount = { video: 0, voice: 0 };
+const autoWait = { video: null, voice: null }; // { until, isBreak, scene, fire }
+let autoWaitTicker = null;
+function randInt(lo, hi){
+  lo = Math.ceil(lo); hi = Math.floor(hi);
+  if(hi <= lo) return lo;
+  const a = new Uint32Array(1);
+  (window.crypto || window.msCrypto).getRandomValues(a);
+  return lo + (a[0] % (hi - lo + 1));
+}
+function breakSettings(){
+  const num = (id, d) => { const v = parseFloat((document.getElementById(id) || {}).value); return Number.isFinite(v) ? v : d; };
+  const every = Math.max(0, Math.min(50, Math.round(num('autoBreakEvery', 4))));
+  let min = Math.max(0, Math.min(60, num('autoBreakMin', 2))), max = Math.max(0, Math.min(60, num('autoBreakMax', 4)));
+  if(max < min) [min, max] = [max, min];
+  return { every, min, max };
+}
+function saveBreakSettings(){
+  const b = breakSettings();
+  try{ localStorage.setItem('autoBreak', JSON.stringify(b)); }catch(e){}
+  ['autoBreakEvery', 'autoBreakMin', 'autoBreakMax'].forEach((id, i) => { const el = document.getElementById(id); if(el) el.value = [b.every, b.min, b.max][i]; });
+  renderBreakCfg();
+}
+function renderBreakCfg(){
+  const el = document.getElementById('fabBreakCfg');
+  if(!el) return;
+  const b = breakSettings();
+  el.textContent = b.every ? `☕ ${b.every} · ${b.min}–${b.max}m` : '☕ off';
+}
+function toggleBreakSettings(){
+  const panel = document.getElementById('fabPanel');
+  if(panel) panel.classList.toggle('cfg-open');
+  renderBreakCfg();
+}
+(function restoreBreakSettings(){
+  try{
+    const b = JSON.parse(localStorage.getItem('autoBreak') || 'null');
+    if(b){
+      const set = (id, v) => { const el = document.getElementById(id); if(el && Number.isFinite(+v)) el.value = v; };
+      set('autoBreakEvery', b.every); set('autoBreakMin', b.min); set('autoBreakMax', b.max);
+    }
+  }catch(e){}
+})();
+renderBreakCfg();
+// Counts one finished scene and returns how long to wait before the next.
+function nextAutoDelay(kind){
+  const b = breakSettings();
+  autoBreakCount[kind]++;
+  if(b.every > 0 && b.max > 0 && autoBreakCount[kind] % b.every === 0){
+    return { ms: randInt(b.min * 60, b.max * 60) * 1000, isBreak: true };
+  }
+  return { ms: randInt(AUTO_SHORT_DELAY_S[0], AUTO_SHORT_DELAY_S[1]) * 1000, isBreak: false };
+}
+function fmtWait(ms){
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+function setAutoWait(kind, d, scene, fire){
+  autoWait[kind] = { until: Date.now() + d.ms, isBreak: d.isBreak, scene, fire };
+  if(!autoWaitTicker) autoWaitTicker = setInterval(renderAutoWait, 1000);
+  renderAutoWait();
+}
+function clearAutoWait(kind){
+  autoWait[kind] = null;
+  renderAutoWait();
+}
+function renderAutoWait(){
+  const box = document.getElementById('fabWait');
+  const waits = ['video', 'voice'].map(k => autoWait[k] && Object.assign({ kind: k }, autoWait[k])).filter(Boolean);
+  if(!waits.length){
+    if(autoWaitTicker){ clearInterval(autoWaitTicker); autoWaitTicker = null; }
+    if(box) box.classList.remove('show');
+    renderBreakCfg();
+    return;
+  }
+  const w = waits.sort((a, b) => a.until - b.until)[0];
+  const left = w.until - Date.now();
+  if(box){
+    box.classList.add('show');
+    document.getElementById('fabWaitTime').textContent = fmtWait(left);
+    document.getElementById('fabWaitLabel').textContent = `${w.isBreak ? '☕ Break · ' : ''}${w.kind === 'voice' ? 'voice' : 'scene'} ${w.scene} next${autoPaused ? ' (paused)' : ''}`;
+  }
+  renderBreakCfg();
+}
+// "Skip ›" — send whatever is waiting right now.
+function skipAutoWait(){
+  if(autoWait.video){
+    if(autoNextTimer){ clearTimeout(autoNextTimer); autoNextTimer = null; }
+    const f = autoWait.video.fire; clearAutoWait('video'); f();
+  }
+  if(autoWait.voice){
+    if(autoNextVoiceTimer){ clearTimeout(autoNextVoiceTimer); autoNextVoiceTimer = null; }
+    const f = autoWait.voice.fire; clearAutoWait('voice'); f();
+  }
+}
 let lastSentSceneNumber = null;
 let autoNextTimer = null;
 function isAutomationOn(){
@@ -1221,6 +1353,7 @@ function updatePauseBtn(){
   const btn = document.getElementById('autoPauseBtn');
   if(!btn) return;
   btn.style.display = isAutomationOn() ? '' : 'none';
+  renderBreakCfg();
   btn.classList.toggle('paused', autoPaused);
   const waiting = [pendingVideo && `scene ${pendingVideo.next.sceneNumber}`, pendingVoice && `voice ${pendingVoice.next.sceneNumber}`].filter(Boolean);
   // Inline SVG icons — the ⏸ emoji renders as a tiny bar in some fonts.
@@ -1275,7 +1408,10 @@ function onAutomationToggle(on){
   updatePauseBtn();
   if(!on && autoNextTimer){ clearTimeout(autoNextTimer); autoNextTimer = null; }
   if(!on && autoNextVoiceTimer){ clearTimeout(autoNextVoiceTimer); autoNextVoiceTimer = null; }
-  showToast(on ? 'Automation on — the next scene is sent automatically when VideoExpress finishes one' : 'Automation off');
+  autoBreakCount.video = 0; autoBreakCount.voice = 0;
+  clearAutoWait('video'); clearAutoWait('voice');
+  const b = breakSettings();
+  showToast(on ? `Automation on — next scene is sent automatically${b.every ? `, with a random ${b.min}–${b.max} min break every ${b.every} scenes` : ''}` : 'Automation off');
 }
 try{
   if(localStorage.getItem('autoNextScene') === '1'){
@@ -1314,9 +1450,11 @@ function autoSendNextVoiceScene(event){
   }
   const target = event.source || cvTabRef;
   if(autoNextVoiceTimer) clearTimeout(autoNextVoiceTimer);
-  showToast(`Voice automation: sending scene ${next.sceneNumber} in ${AUTO_NEXT_DELAY_MS / 1000}s…`);
-  autoNextVoiceTimer = setTimeout(() => {
+  const d = nextAutoDelay('voice');
+  showToast(d.isBreak ? `Voice automation: ☕ break — voice ${next.sceneNumber} goes out in ${fmtWait(d.ms)}` : `Voice automation: sending scene ${next.sceneNumber} in ${Math.round(d.ms / 1000)}s…`);
+  const fireVoice = () => {
     autoNextVoiceTimer = null;
+    clearAutoWait('voice');
     if(!isAutomationOn()) return;
     if(autoPaused){
       pendingVoice = { next, target };
@@ -1325,7 +1463,9 @@ function autoSendNextVoiceScene(event){
       return;
     }
     copyAndOpenVoice(next, { auto: true, target });
-  }, AUTO_NEXT_DELAY_MS);
+  };
+  autoNextVoiceTimer = setTimeout(fireVoice, d.ms);
+  setAutoWait('voice', d, next.sceneNumber, fireVoice);
 }
 function autoSendNextScene(event){
   if(!isAutomationOn()) return;
@@ -1351,9 +1491,11 @@ function autoSendNextScene(event){
   }
   const target = event.source || veTabRef;
   if(autoNextTimer) clearTimeout(autoNextTimer);
-  showToast(`Automation: sending scene ${next.sceneNumber} in ${AUTO_NEXT_DELAY_MS / 1000}s…`);
-  autoNextTimer = setTimeout(() => {
+  const d = nextAutoDelay('video');
+  showToast(d.isBreak ? `Automation: ☕ break after ${breakSettings().every} scenes — scene ${next.sceneNumber} goes out in ${fmtWait(d.ms)}` : `Automation: sending scene ${next.sceneNumber} in ${Math.round(d.ms / 1000)}s…`);
+  const fireVideo = () => {
     autoNextTimer = null;
+    clearAutoWait('video');
     if(!isAutomationOn()) return; // unticked during the delay
     if(autoPaused){
       pendingVideo = { next, target };
@@ -1362,7 +1504,9 @@ function autoSendNextScene(event){
       return;
     }
     copyAllForAutomation(next, { auto: true, target });
-  }, AUTO_NEXT_DELAY_MS);
+  };
+  autoNextTimer = setTimeout(fireVideo, d.ms);
+  setAutoWait('video', d, next.sceneNumber, fireVideo);
 }
 
 function onAutomationComplete(){
@@ -4258,7 +4402,9 @@ async function runPlanGate(opts){
   for(let round = 1; round <= (o.rounds || PLAN_GATE_ROUNDS); round++){
     const withEditor = editorPending;
     if(!withEditor && (!actionable(best.audit) || best.audit.score >= PLAN_GATE_GOOD_ENOUGH)) break;
-    say(withEditor && !actionable(best.audit) ? 'AI story editor is reviewing the plan…' : `Repairing the plan — round ${round} (${best.audit.warns.length} problem${best.audit.warns.length > 1 ? 's' : ''})${withEditor ? ' + story editor' : ''}…`);
+    // The first round fixes everything it can. Another paid round only for something that really hurts the story.
+    if(!withEditor && round > 1 && best.audit.score >= 75 && !best.audit.warns.some(w => PLAN_HIGH_RE.test(w))) break;
+    say(withEditor && !actionable(best.audit) ? 'AI story editor is reviewing the plan…' : `Improving the plan — ${actionable(best.audit)} point${actionable(best.audit) > 1 ? 's' : ''} in one request${withEditor ? ' + story editor' : ''} (round ${round} of max ${o.rounds || PLAN_GATE_ROUNDS})…`);
     editorPending = false;
     try{
       if(o.signal && o.signal.aborted) throw abortError();
@@ -5276,25 +5422,32 @@ async function growPlan(opts){
     if(o.onStatus) o.onStatus(`Plan has ${outline.length} of ${target} scenes — adding more…`);
     const mode = jobStoryMode(), wok = isWokeUpJob(), a = storyArch();
     const keys = ['mode', 'experience', 'sequence', 'era', 'visual', 'change', 'reveal', 'tension', 'emotion'].filter(k => story.some(r => r[k] != null));
-    const system = `${mode ? storyModeRepairNote() : ''}${wok ? WOKEUP_REPAIR_NOTE : isHowToJob() ? HOWTO_REPAIR_NOTE : ''}You are a senior story editor. A video's scene plan is too SHORT for its length. Add NEW rows between the existing ones. Reply with ONLY JSON: {"rows": [{"afterRow": number (the existing row it follows), "beat": string, "location": string, "timeOfDay": string, "summary": string, "purpose": string${keys.map(k => `, "${k}": ${k === 'tension' ? 'number 1-5' : 'string'}`).join('')}}]${wok ? ', "newExperiences": [objects like those in experienceMap, for new ids you use]' : ''}}.
+    const system = `${mode ? storyModeRepairNote() : ''}${wok ? WOKEUP_REPAIR_NOTE : isHowToJob() ? HOWTO_REPAIR_NOTE : ''}You are a senior story editor. A video's scene plan is too SHORT for its length. Add NEW rows between the existing ones. Reply with ONLY JSON: {"rows": [{"afterRow": number (the existing row it follows), "beat": string, "location": string, "timeOfDay": string, "summary": string, "purpose": string${keys.map(k => `, "${k}": ${k === 'tension' ? 'number 1-5' : 'string'}`).join('')}, "openQuestion": string or null}]${wok ? ', "newExperiences": [objects like those in experienceMap, for new ids you use]' : ''}}.
 RULES:
 - Return EXACTLY ${want} new rows, in story order. Never change, repeat or renumber existing rows. (More may be requested later, so leave room.)
-- afterRow is from 1 to ${Math.max(1, N - 1)}. Spread them where the story moves too fast, above all in the middle (discovery, attempts, threats, investigation). Add at most one row to the ending.
+- WHERE: ${'%%QUOTA%%'}. Add at most one row to the ending.
+- About every fourth new row ends on a new unanswered question: put it in "openQuestion" (else null).
 - Each new row is a NEW event with a consequence: another part of this world, a new problem of a different kind, a decision and its price, a clue, a person who changes something. It must fit between the row before and the row after it, and must not contradict any later row or give the answer away early.
 - FORBIDDEN: the same action or discovery again in other words, waiting, walking, looking, recaps, or splitting one existing row into tiny steps.
 - Each summary is one sentence, max 26 words, in the same person ("you" or a name) as the existing rows. English only. No new named characters unless one is really needed.${keys.includes('sequence') && a ? ' "sequence" is an existing sequence id and must fit its place.' : ''}${keys.includes('visual') ? ` "visual" is one of: ${VISUAL_KINDS.join(', ')}; use many different ones.` : ''}`;
+    // The opening (who, what, why) stays together, and new rows are shared out evenly, so the stakes,
+    // the middle turn and the reveal keep their place in the story.
+    const firstAt = N > 8 ? 3 : 1, lastAt = Math.max(firstAt, N - 1), parts = Math.min(4, lastAt - firstAt + 1);
+    const quota = Array.from({ length: parts }, (_, i) => { const lo = firstAt + Math.round(i * (lastAt - firstAt + 1) / parts), hi = firstAt + Math.round((i + 1) * (lastAt - firstAt + 1) / parts) - 1; return { lo, hi, n: Math.floor(want / parts) + (i < want % parts ? 1 : 0) }; });
     const pick = r => `${r.row}. @ ${r.location} (${r.timeOfDay || ''}) — ${r.summary} {purpose: ${r.purpose || '—'}}${keys.map(k => r[k] != null ? ` {${k}: ${r[k]}}` : '').join('')}`;
     const user = `Story: ${t.logline || job.topic || ''}\nSetting: ${jobSettingText() || '—'}\nCharacters: ${((job.styleBlock && job.styleBlock.characters) || []).map(c => `${c.name} (${c.role || ''})`).join(', ')}${wokeUpNotesLine(t)}${a ? `\nArchitecture: ${JSON.stringify({ question: a.question, escalation: a.escalation, payoff: a.payoff, sequences: (a.sequences || []).map(q => ({ id: q.id, function: q.function, name: q.name, goal: q.goal, change: q.change })) })}` : ''}${wok && t.experienceMap ? `\nexperienceMap: ${JSON.stringify(t.experienceMap)}` : ''}${wok && dangerLine() ? `\nDanger line: ${JSON.stringify(dangerLine())}` : ''}\n\nEXISTING PLAN (${outline.length} rows, needs ${target}):\n${outline.map(pick).join('\n')}`;
-    const res = await callTask('review', system, user, { step: 'Plan length', signal: o.signal || null });
+    const res = await callTask('review', system.replace('%%QUOTA%%', quota.map(q => `${q.n} new row${q.n === 1 ? '' : 's'} with afterRow ${q.lo}-${q.hi}`).join('; ')), user, { step: 'Plan length', signal: o.signal || null });
     if(o.signal && o.signal.aborted) throw abortError();
     const seen = outline.map(r => r.summary), bucket = {};
     let added = 0;
+    const loops = new Map();
     ((res && Array.isArray(res.rows)) ? res.rows : []).forEach(r => {
       const at = r && Math.round(+r.afterRow), text = String((r && r.summary) || '').trim();
       if(!text || !(at >= 1) || added >= want || seen.some(x => similarity(x, text) >= 0.6)) return;
-      const pos = Math.min(at, Math.max(1, N - 1));
+      const pos = Math.max(firstAt, Math.min(at, lastAt));
       seen.push(text); added++;
       const { afterRow, row, ...rest } = r;
+      if(String(rest.openQuestion || '').trim()) loops.set(text, String(rest.openQuestion).trim());
       (bucket[pos] = bucket[pos] || []).push({ ...rest, kind: 'expansion' });
     });
     if(!added) break; // nothing usable: stop instead of paying for the same answer again
@@ -5302,6 +5455,8 @@ RULES:
     outline.forEach(r => { merged.push(r); map[r.row] = merged.length; (bucket[r.row] || []).forEach(x => merged.push(x)); });
     t.outline = normalizeOutline(merged.map(r => ({ ...r })));
     remapPlanRows(map);
+    const rm = getRetentionMap();
+    if(rm && loops.size) t.outline.forEach(r => { const q = loops.get(r.summary.trim()); if(q){ rm.openLoopRows = [...new Set((rm.openLoopRows || []).map(Number).concat(r.row))].sort((x, y) => x - y); rm.openLoopNotes = Object.assign({}, rm.openLoopNotes, { [r.row]: q }); } });
     if(wok && res && Array.isArray(res.newExperiences)) t.experienceMap = (t.experienceMap || []).concat(res.newExperiences.filter(e => e && e.id && !(t.experienceMap || []).some(x => x.id === e.id)));
     if(wok && Array.isArray(t.experienceMap)) t.experienceMap.forEach(e => { const c = t.outline.filter(r => r.experience === e.id).length; if(c) e.rows = c; });
     (job.scenes || []).forEach(stampStoryMeta);
@@ -6847,23 +7002,28 @@ function arcChecks(outline, spine){
       if(ct && +ct <= 2) add('warn', 'climax-flat', `the climax row ${climax.row} is marked tension ${ct}/5. Fix: make the climax the moment of highest pressure.`);
     }
     // Long flat stretch: 5+ consecutive non-breather rows at one tension level.
+    const flat = [];
     for(let i = 0; i < story.length;){
       const t = +story[i].tension;
       if(!t || story[i].breather){ i++; continue; }
       let j = i;
       while(j + 1 < story.length && +story[j + 1].tension === t && !story[j + 1].breather) j++;
-      if(j - i + 1 >= 5) add('note', `flat:${story[i].row}`, `rows ${story[i].row}–${story[j].row} all sit at tension ${t}/5 (${j - i + 1} rows). Fix: add a small rise or release so the stretch has a wave.`);
+      if(j - i + 1 >= 5) flat.push(`rows ${story[i].row}–${story[j].row} (${t}/5)`);
       i = j + 1;
     }
+    if(flat.length) add('note', 'flat', `the tension stays the same for a long time in ${flat.length} place(s): ${flat.slice(0, 6).join(', ')}. Fix: add a small rise or release so each stretch has a wave.`);
   }
+  // In a survival or waking-up story longer fear is the point, so only long runs count there.
+  const runMax = isWokeUpJob() || jobStoryMode() === 'survival' ? 5 : 3, runs = [];
   for(let i = 0; i < story.length;){
     const e = String(story[i].emotion || '').toLowerCase().trim();
     if(!e){ i++; continue; }
     let j = i;
     while(j + 1 < story.length && String(story[j + 1].emotion || '').toLowerCase().trim() === e) j++;
-    if(j - i + 1 >= 3) add('note', `emotion:${story[i].row}`, `the same emotion ("${e}") runs for ${j - i + 1} rows (${story[i].row}–${story[j].row}). Fix: vary the feeling, unless that sustained ${e} is the point — then mark it intentional.`);
+    if(j - i + 1 >= runMax) runs.push(`"${e}" in rows ${story[i].row}–${story[j].row}`);
     i = j + 1;
   }
+  if(runs.length) add('note', 'emotion', `the same emotion runs long in ${runs.length} place(s): ${runs.slice(0, 6).join(', ')}. Fix: vary the feeling, unless the long run is the point — then mark it intentional.`);
   const breathers = story.filter(r => r.breather);
   const allowed = Math.max(1, Math.round(N / 8));
   if(breathers.length > allowed){
@@ -8116,7 +8276,7 @@ async function copyAndOpenVoice(scene, opts){
 // image uploaded per character in VideoExpress's "consistent character" mode.
 // Which version is this tab running? Shown bottom-left. When the server gets a newer file, an open
 // tab says so instead of silently staying old. Bump APP_VERSION with every release.
-const APP_VERSION = '2026-12-28.13';
+const APP_VERSION = '2026-12-28.14';
 (function watchForUpdates(){
   const el = document.getElementById('appVersion');
   if(el) el.textContent = `v${APP_VERSION}`;
